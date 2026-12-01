@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun DeliveryApp() {
-    var arabic by rememberSaveable { mutableStateOf(true) }
+    var arabic by rememberSaveable { mutableStateOf(true) }\n    var mapStatus by rememberSaveable { mutableStateOf("اضغط مطولاً على الخريطة لاختيار وجهة") }
     val background = Color(0xFF07111F)
     val accent = Color(0xFF43D9D0)
     MaterialTheme(colorScheme = darkColorScheme(primary = accent, background = background, surface = Color(0xFF101F31))) {
@@ -57,7 +57,7 @@ private fun DeliveryApp() {
                 }
                 Text(if (arabic) "خريطة الرياض المباشرة" else "Live Riyadh map", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Box(Modifier.fillMaxWidth().weight(1f).background(Color(0xFF101F31), RoundedCornerShape(20.dp))) {
-                    MapScreen(Modifier.fillMaxSize())
+                    MapScreen(Modifier.fillMaxSize()) { mapStatus = it }
                 }
                 Text(
                     if (arabic) "الخريطة من OpenStreetMap. موقعك يظهر بعد منح إذن الموقع وتوفر إشارة GPS؛ مركز الرياض هو موضع ابتدائي للخريطة فقط." else "Map data from OpenStreetMap. Your position appears after location permission and a GPS fix; Riyadh is only the initial map viewport.",
