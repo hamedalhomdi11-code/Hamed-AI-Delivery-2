@@ -21,7 +21,7 @@ jobs:
           base="https://github.com/hamedalhomdi11-code/Hamed-Smart-Delivery/releases/download/riyadh-db-current"
           curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
           curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz.sha256" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz.sha256
-          (cd android/app/src/main/assets && printf '%s  %s\n' "$(awk '{print $1}' hamed_smart_delivery_riyadh.sqlite.gz.sha256)" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c -)
+          (cd android/app/src/main/assets && printf '%s  %s\n' "e7d4a9fb8b0dde8f5b7af35810e125c7da6e0933d0022f7f4a8ca433fa93ee89" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c - && printf '%s  %s\n' "$(awk '{print $1}' hamed_smart_delivery_riyadh.sqlite.gz.sha256)" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c -)
           gzip -dc android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz > android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite
           rm android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
           (cd android/app/src/main/assets && sha256sum hamed_smart_delivery_riyadh.sqlite > hamed_smart_delivery_riyadh.sqlite.sha256)
