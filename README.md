@@ -1,27 +1,26 @@
 # Hamed AI Delivery 2
 
-**Next-generation intelligent delivery navigation for Android.**
+تطبيق Android مستقل لملاحة وتوصيل السائقين. يتضمن واجهة عربية/إنجليزية، MapLibre مع OpenFreeMap، خدمة موقع foreground، محرك توجيه OSRM، تتبع تقدم المسار وتنعيم GPS والمؤشر والكاميرا، اكتشاف تجمعات المطاعم من قاعدة الرياض المحلية، تدفق عمل المندوب، ومناطق خرائط offline.
 
-An independent second-generation project focused on reliable driver navigation, intelligent restaurant-cluster discovery, a clean Arabic/English experience, and resilient offline operation.
+## تكاملات التطبيق
+- خريطة فعلية عبر MapLibre وأنماط OpenFreeMap الليلية والنهارية.
+- تتبع موقع ظاهر للمستخدم بإشعار دائم وإمكانية إيقافه.
+- حساب مسارات قيادة عبر OSRM، تعليمات مناورات، بدائل مسار، تقدم المسار، مطابقة GPS، وإعادة التوجيه عند الانحراف.
+- اكتشاف وترتيب تجمعات المطاعم من قاعدة SQLite محلية للقراءة فقط.
+- مشاركة روابط الوجهات، إدارة حالات العمل والانتظار، وتنزيل مناطق خرائط للاستخدام دون اتصال حيث تسمح شروط المزود.
+- اختبارات وحدات وفحوص CI لسلامة قاعدة البيانات المضمّنة.
 
-## Project status
-The repository foundation and execution plan are being established. No APK is claimed to exist yet.
+## مصادر البيانات
+- قاعدة الرياض تُنزّل من إصدار منشور في مستودع Hamed Smart Delivery، وتُثبت بصمة الملف المضغوط في CI، ثم تُفحص سلامة SQLite وعدد الأماكن والمطاعم والتجمعات، وتُضمّن مع بصمة SHA-256 للملف غير المضغوط.
+- الخريطة عبر OpenFreeMap/MapLibre.
+- التوجيه الحالي عبر نقطة OSRM العامة؛ هذه خدمة تجريبية عامة وليست ضمان تشغيل تجاري. يلزم مزود متعاقد أو استضافة خاصة قبل الإطلاق التجاري.
+- تجمعات المطاعم تعبر عن كثافة الأماكن المسجلة، ولا تعني طلبات حية أو ضمان الحصول على طلب.
 
-## Principles
-- Build independently; keep the previous Hamed AI Delivery repository unchanged.
-- Treat the Riyadh SQLite source as immutable and access it read-only.
-- Discover restaurant clusters rather than ranking only isolated restaurants.
-- Use one trusted location pipeline for map matching, arrow movement, route progress, and camera follow.
-- Label estimates and cached/stale data honestly; never invent traffic or order demand.
-- Require automated CI and physical-device acceptance before release claims.
+## البناء والتنزيل
+GitHub Actions يشغّل اختبارات Kotlin، ويبني APKs، ويتحقق من وجود قاعدة الرياض وبصمتها داخل الحزمة، ثم يرفع ملفات APK كـ artifacts.
 
-## Engineering references
-- [Execution plan](docs/EXECUTION_PLAN.md)
-- Previous implementation reference: https://github.com/hamedalhomdi11-code/Hamed-AI-delivery
+المستودع: https://github.com/hamedalhomdi11-code/Hamed-AI-Delivery-2
+عمليات البناء والتنزيل: https://github.com/hamedalhomdi11-code/Hamed-AI-Delivery-2/actions
 
-## Current status
-- [x] New repository located and write access confirmed.
-- [x] Existing project and prior implementation inspected at repository/documentation level.
-- [ ] Database snapshot retrieved and independently verified.
-- [ ] Android application skeleton and CI created.
-- [ ] First debug APK built and verified.
+## بوابة الإصدار
+نجاح CI لا يغني عن اختبار التطبيق على هاتف Android فعلي. يجب اختبار GPS والملاحة وإعادة التوجيه والبطارية والعمل دون اتصال، ومراجعة تراخيص مزودي الخرائط والتوجيه، وإعداد توقيع إصدار Release آمن قبل وصف التطبيق بأنه جاهز للإنتاج.
