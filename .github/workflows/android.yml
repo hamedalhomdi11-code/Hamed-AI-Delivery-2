@@ -52,7 +52,7 @@ jobs:
           gradle-version: '8.9'
       - name: Run tests and build APKs
         working-directory: android
-        run: gradle testDebugUnitTest assembleDebug assembleRelease
+        run: gradle testDebugUnitTest assembleDebug
       - name: Verify database embedded in APKs
         run: |
           python - <<'PY'
