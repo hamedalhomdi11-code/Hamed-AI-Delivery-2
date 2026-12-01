@@ -39,6 +39,13 @@ jobs:
           tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
           total = sum(con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables)
           assert total >= 77388, total
+          brand_columns = {r[1] for r in con.execute("PRAGMA table_info(brands)")}
+          assert {"priority_tier","priority_note"} <= brand_columns, brand_columns
+          tiers = dict(con.execute("SELECT priority_tier,COUNT(*) FROM brands WHERE category='restaurant' GROUP BY priority_tier").fetchall())
+          assert tiers.get(1,0) >= 8 and tiers.get(2,0) >= 20 and tiers.get(3,0) >= 10, tiers
+          bayt = con.execute("SELECT priority_tier FROM brands WHERE id='bayt_al_shawarma'").fetchone()
+          assert bayt and bayt[0] == 1
+          assert con.execute("SELECT COUNT(*) FROM brand_place_links WHERE brand_id='bayt_al_shawarma'").fetchone()[0] >= 1
           assert con.execute("PRAGMA foreign_key_check").fetchall() == []
           print({"sqlite_integrity":"ok","active_places":actual[0],"restaurants":actual[1],"restaurant_hotspots":actual[2],"total_table_rows":total})
           con.close()
@@ -74,6 +81,11 @@ jobs:
                       assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                       assert con.execute("SELECT COUNT(*) FROM places WHERE is_active=1").fetchone()[0] == 54766
                       assert con.execute("SELECT COUNT(*) FROM food_density_clusters_v3 WHERE category='restaurant'").fetchone()[0] == 488
+                      brand_columns = {r[1] for r in con.execute("PRAGMA table_info(brands)")}
+                      assert {"priority_tier","priority_note"} <= brand_columns
+                      bayt = con.execute("SELECT priority_tier FROM brands WHERE id='bayt_al_shawarma'").fetchone()
+                      assert bayt and bayt[0] == 1
+                      assert con.execute("SELECT COUNT(*) FROM brand_place_links WHERE brand_id='bayt_al_shawarma'").fetchone()[0] >= 1
                       con.close()
                   print({"apk":os.path.basename(apk),"database":"verified","bytes":len(raw)})
           PY
