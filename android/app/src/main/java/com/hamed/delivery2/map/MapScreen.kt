@@ -30,7 +30,7 @@ fun MapScreen(modifier: Modifier = Modifier, onStatus: (String) -> Unit = {}) {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (fine || coarse) map.startLocation()
-        onDispose { map.dispose(); map.onDetach() }
+        onDispose { map.onPause(); map.dispose(); map.onDetach() }
     }
 
     AndroidView(
