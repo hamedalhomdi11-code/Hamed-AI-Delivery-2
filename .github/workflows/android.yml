@@ -11,9 +11,38 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Download and verify authoritative Riyadh database
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          base="https://github.com/hamedalhomdi11-code/Hamed-Smart-Delivery/releases/download/riyadh-db-current"
+          curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
+          curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz.sha256" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz.sha256
+          (cd android/app/src/main/assets && printf '%s  %s\n' "$(awk '{print $1}' hamed_smart_delivery_riyadh.sqlite.gz.sha256)" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c -)
+          gzip -dc android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz > android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite
+          rm android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
+          (cd android/app/src/main/assets && sha256sum hamed_smart_delivery_riyadh.sqlite > hamed_smart_delivery_riyadh.sqlite.sha256)
+          python - <<'PY'
+          import sqlite3
+          db = "android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite"
+          con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+          assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+          actual = (
+              con.execute("SELECT COUNT(*) FROM places WHERE is_active=1").fetchone()[0],
+              con.execute("SELECT COUNT(*) FROM places WHERE is_active=1 AND category='restaurant'").fetchone()[0],
+              con.execute("SELECT COUNT(*) FROM food_density_clusters_v3 WHERE category='restaurant'").fetchone()[0],
+          )
+          assert actual == (54766, 7778, 488), actual
+          tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+          total = sum(con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables)
+          assert total >= 77388, total
+          assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+          print({"sqlite_integrity":"ok","active_places":actual[0],"restaurants":actual[1],"restaurant_hotspots":actual[2],"total_table_rows":total})
+          con.close()
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,16 +50,36 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run unit tests and build debug APK
+      - name: Run tests and build APKs
         working-directory: android
-        run: gradle testDebugUnitTest assembleDebug
-      - name: Verify APK output
+        run: gradle testDebugUnitTest assembleDebug assembleRelease
+      - name: Verify database embedded in APKs
         run: |
-          test -n "$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)"
-          find android/app/build/outputs/apk/debug -name '*.apk' -exec ls -lh {} \;
+          python - <<'PY'
+          import glob, hashlib, sqlite3, tempfile, zipfile, os
+          apks = glob.glob("android/app/build/outputs/apk/debug/**/*.apk", recursive=True)
+          assert apks, "No debug APKs were produced"
+          for apk in apks:
+              with zipfile.ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+                  db_name = "assets/hamed_smart_delivery_riyadh.sqlite"
+                  hash_name = "assets/hamed_smart_delivery_riyadh.sqlite.sha256"
+                  assert db_name in names and hash_name in names, f"{apk}: database or checksum missing"
+                  raw = archive.read(db_name)
+                  expected = archive.read(hash_name).decode().split()[0]
+                  assert hashlib.sha256(raw).hexdigest() == expected, f"{apk}: SHA-256 mismatch"
+                  with tempfile.NamedTemporaryFile(suffix=".sqlite") as temp:
+                      temp.write(raw); temp.flush()
+                      con = sqlite3.connect(f"file:{temp.name}?mode=ro", uri=True)
+                      assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                      assert con.execute("SELECT COUNT(*) FROM places WHERE is_active=1").fetchone()[0] == 54766
+                      assert con.execute("SELECT COUNT(*) FROM food_density_clusters_v3 WHERE category='restaurant'").fetchone()[0] == 488
+                      con.close()
+                  print({"apk":os.path.basename(apk),"database":"verified","bytes":len(raw)})
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: hamed-ai-delivery-2-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/debug/**/*.apk
           if-no-files-found: error
           retention-days: 14
