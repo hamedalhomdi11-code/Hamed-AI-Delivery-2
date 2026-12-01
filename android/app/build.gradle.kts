@@ -10,8 +10,8 @@ android {
         applicationId = "com.hamed.delivery2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0.0-alpha01"
+        versionCode = 2
+        versionName = "2.0.0-alpha02"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     compileOptions {
@@ -30,6 +30,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
