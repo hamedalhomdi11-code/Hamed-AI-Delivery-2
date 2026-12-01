@@ -60,6 +60,16 @@ jobs:
       - name: Run tests and build APKs
         working-directory: android
         run: gradle testDebugUnitTest assembleDebug
+      - name: Verify APK package and Android signatures
+        run: |
+          set -euo pipefail
+          for apk in android/app/build/outputs/apk/debug/**/*.apk; do
+            [ -f "$apk" ] || continue
+            app_id="$(apkanalyzer manifest application-id "$apk")"
+            test "$app_id" = "com.hamed.delivery2"
+            apksigner verify --verbose "$apk"
+            echo "Verified package=$app_id apk=$apk"
+          done
       - name: Verify database embedded in APKs
         run: |
           python - <<'PY'
