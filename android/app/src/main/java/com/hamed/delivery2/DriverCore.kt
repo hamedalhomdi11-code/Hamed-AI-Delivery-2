@@ -30,7 +30,7 @@ private data class RiyadhClusterMeta(val latitude:Double,val longitude:Double,va
 
 object DriverDatabase {
     private const val DB_ASSET="hamed_smart_delivery_riyadh.sqlite"
-    private const val HASH_ASSET="hamed_smart_delivery_riyadh.sqlite.gz.sha256"
+    private const val HASH_ASSET="hamed_smart_delivery_riyadh.sqlite.sha256"
     private const val DB_FILE="hamed_riyadh_authoritative.sqlite"
     @Volatile private var master:SQLiteDatabase?=null
     @Volatile private var cachedClusters:List<RestaurantCluster> = emptyList()
@@ -38,11 +38,20 @@ object DriverDatabase {
 
     @Synchronized fun init(context:Context) {
         if(master!=null) return
-        val assetSha=runCatching { context.assets.open(HASH_ASSET).bufferedReader().use { it.readText().trim().substringBefore(" ") } }.getOrDefault("")
+        val assetSha=context.assets.open(HASH_ASSET).bufferedReader().use { it.readText().trim().substringBefore(" ").lowercase() }
+        require(assetSha.matches(Regex("[0-9a-f]{64}"))) { "بصمة قاعدة الرياض غير صالحة" }
         val prefs=context.getSharedPreferences("riyadh_master_database",Context.MODE_PRIVATE)
         val file=context.getDatabasePath(DB_FILE)
-        val installedSha=prefs.getString("sha256","")
-        if(!file.exists() || assetSha.isBlank() || assetSha!=installedSha) {
+        fun sha256(target:java.io.File):String {
+            val digest=java.security.MessageDigest.getInstance("SHA-256")
+            target.inputStream().buffered().use { input ->
+                val buffer=ByteArray(1024*1024)
+                while(true) { val read=input.read(buffer); if(read<0) break; digest.update(buffer,0,read) }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        val installedSha=if(file.exists()) runCatching { sha256(file) }.getOrDefault("") else ""
+        if(!file.exists() || assetSha!=installedSha) {
             file.parentFile?.mkdirs()
             val temp=java.io.File(file.parentFile,"$DB_FILE.tmp")
             context.assets.open(DB_ASSET).use { input ->
@@ -50,8 +59,10 @@ object DriverDatabase {
             }
             if(file.exists()) file.delete()
             if(!temp.renameTo(file)) error("تعذر تثبيت قاعدة الرياض المحلية")
+            require(sha256(file)==assetSha) { "فشل التحقق من سلامة قاعدة الرياض بعد التثبيت" }
             prefs.edit().putString("sha256",assetSha).apply()
         }
+        require(sha256(file)==assetSha) { "بصمة قاعدة الرياض لا تطابق النسخة المعتمدة" }
         master=SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY)
         stats=readStats(master!!)
         cachedClusters=loadRestaurantClusters(master!!)
