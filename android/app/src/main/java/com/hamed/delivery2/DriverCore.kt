@@ -237,29 +237,40 @@ class GpsMotionFilter {
         }
         val dt=((timeMillis-lastTime).coerceAtLeast(1L))/1000.0
         val measured=ClusterEngine.distance(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
-        val plausible=(maxOf(22.0,(speed.coerceAtLeast(1.5f)*dt*2.2)+accuracy.coerceAtMost(25f)*1.1)).coerceAtMost(110.0)
-        if(dt<4.0 && measured>plausible) return snapshot(accuracy,timeMillis)
+        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>=0f }
+        val expectedSpeed=maxOf(speed,reportedSpeed ?: 0f).coerceIn(0f,45f).toDouble()
+        val uncertainty=accuracy.coerceIn(3f,35f).toDouble()
+        // Reject physically implausible fixes at every interval, not only sub-4s
+        // intervals. Never publish a stale coordinate with a fresh timestamp.
+        val plausibleDistance=maxOf(22.0,(expectedSpeed+12.0)*dt+uncertainty*1.5+8.0)
+        if(measured>plausibleDistance) return null
 
-        // GPS fixes often wander several metres sideways even on a straight road.
-        // Predict from the filtered motion first, then only apply a measured correction
-        // when it is larger than the accuracy-dependent noise band.
+        // Predict from the current motion state, then correct only beyond the
+        // accuracy-dependent noise band. A reported stop freezes GPS wander.
         val elapsed=dt.coerceIn(0.05,2.0)
         val displacementSpeed=(measured/elapsed).coerceIn(0.0,45.0).toFloat()
-        // Android's valid zero-speed reading is meaningful: ignoring it turns stationary
-        // GPS drift into a fictitious high-speed movement and can trigger false reroutes.
-        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>=0f }
-        val derivedSpeed=(reportedSpeed ?: displacementSpeed).coerceIn(0f,45f)
-        val gpsCourse=if(rawBearing!=null && derivedSpeed>1.2f) rawBearing else bearingBetweenGps(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
-        val freshCompass=compassBearing?.takeIf { timeMillis>=compassTimestamp && timeMillis-compassTimestamp<=2500L }
-        val usingCompass=freshCompass!=null && derivedSpeed<2.8f
-        val measuredBearing=if(usingCompass) freshCompass!! else gpsCourse
-        val predicted=if(elapsed<=2.0 && speed>0.65f) projectGps(latitude,longitude,bearing,speed*elapsed) else latitude to longitude
-        val residual=ClusterEngine.distance(predicted.first,predicted.second,rawLatitude,rawLongitude)
         val accuracyBand=accuracy.coerceIn(4f,35f).toDouble()
         val noiseDeadband=(accuracyBand*0.38).coerceIn(1.8,9.0)
+        val reportedStop=reportedSpeed!=null && reportedSpeed<0.8f
+        val derivedSpeed=when {
+            reportedStop && measured>maxOf(4.0,accuracyBand*0.8) -> displacementSpeed
+            reportedSpeed!=null -> reportedSpeed
+            else -> displacementSpeed
+        }.coerceIn(0f,45f)
+        val gpsCourse=if(rawBearing!=null && rawBearing.isFinite() && derivedSpeed>2.8f) rawBearing else bearingBetweenGps(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
+        val freshCompass=compassBearing?.takeIf { timeMillis>=compassTimestamp && timeMillis-compassTimestamp<=2500L }
+        val usingCompass=freshCompass!=null && derivedSpeed<2.8f
+        val measuredBearing=when {
+            usingCompass -> freshCompass
+            rawBearing!=null && rawBearing.isFinite() && derivedSpeed>=2.8f -> rawBearing
+            derivedSpeed>=3.5f -> gpsCourse
+            else -> null
+        }
+        val predicted=if(!reportedStop && elapsed<=2.0 && speed>0.65f) projectGps(latitude,longitude,bearing,speed*elapsed) else latitude to longitude
+        val residual=ClusterEngine.distance(predicted.first,predicted.second,rawLatitude,rawLongitude)
         val weight=(0.30-(accuracyBand-4.0)*0.0055).coerceIn(0.13,0.30)
-        if(derivedSpeed<0.8f && residual<=noiseDeadband*1.6) {
-            // Hold position while stationary; GPS drift must not make the arrow vibrate.
+        if(derivedSpeed<0.8f) {
+            // At rest, ignore sub-accuracy coordinate drift completely.
             latitude=predicted.first
             longitude=predicted.second
         } else if(residual>noiseDeadband) {
@@ -270,10 +281,12 @@ class GpsMotionFilter {
             latitude=predicted.first
             longitude=predicted.second
         }
-        val headingDelta=shortestHeadingDelta(bearing,measuredBearing)
-        val headingWeight=if(usingCompass) 0.20f else if(derivedSpeed>2f) 0.16f else 0.08f
-        bearing=(bearing+headingDelta*headingWeight+360f)%360f
-        speed=(speed*0.72f+derivedSpeed*0.28f).coerceIn(0f,45f)
+        if(measuredBearing!=null) {
+            val headingDelta=shortestHeadingDelta(bearing,measuredBearing)
+            val headingWeight=if(usingCompass) 0.20f else if(derivedSpeed>2f) 0.22f else 0.08f
+            bearing=(bearing+headingDelta*headingWeight+360f)%360f
+        }
+        speed=if(derivedSpeed<0.8f) 0f else (speed*0.62f+derivedSpeed*0.38f).coerceIn(0f,45f)
         lastRawLat=rawLatitude;lastRawLon=rawLongitude;lastTime=timeMillis
         return snapshot(accuracy,timeMillis)
     }
@@ -697,9 +710,11 @@ fun adaptiveRouteBearing(
 /** Short, speed-aware camera response; large turns get more damping, never a snap. */
 fun adaptiveHeadingTransitionMillis(speedMetersPerSecond:Float,angleDeltaDegrees:Float):Int {
     val speed=speedMetersPerSecond.coerceIn(0f,45f)
-    val base=460f-speed*4.0f
-    val turnDamping=(angleDeltaDegrees.coerceIn(0f,180f)*0.85f)
-    return (base+turnDamping).toInt().coerceIn(280,650)
+    // Complete camera turns comfortably inside the ~700 ms GPS update interval.
+    // Higher speed gets a more immediate response; large turns retain a little damping.
+    val base=300f-speed*3.0f
+    val turnDamping=angleDeltaDegrees.coerceIn(0f,180f)*0.18f
+    return (base+turnDamping).toInt().coerceIn(170,330)
 }
 
 fun remainingRouteMeters(route:RoutePlan,progressMeters:Double):Double =
