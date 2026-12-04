@@ -55,7 +55,7 @@ object NavigationMathV3 {
     fun match(points:List<GeoPointV3>,cumulative:DoubleArray,fix:LocationFixV3,previousAlongM:Double?):MatchV3? {
         if(points.size<2 || cumulative.size!=points.size)return null
         val latScale=111320.0;val lonScale=111320.0*cos(Math.toRadians(fix.point.lat)).coerceAtLeast(0.01)
-        val headingReliable=fix.bearingDeg!=null && fix.speedMps>=2.5 && fix.accuracyM<=35.0
+        val headingReliable=fix.bearingDeg!=null && fix.speedMps>=4.0 && fix.accuracyM<=25.0
         var best:MatchV3?=null
         for(i in 0 until points.lastIndex){
             val a=points[i];val b=points[i+1]
@@ -67,7 +67,7 @@ object NavigationMathV3 {
             val lateral=hypot(ax+t*dx,ay+t*dy)
             val along=cumulative[i]+(cumulative[i+1]-cumulative[i])*t
             val roadBearing=bearing(a,b)
-            val headingPenalty=if(headingReliable) angle(roadBearing,fix.bearingDeg!!)*0.85 else 0.0
+            val headingPenalty=if(headingReliable) angle(roadBearing,fix.bearingDeg!!)*0.35 else 0.0
             val continuityPenalty=previousAlongM?.let { prev ->
                 (prev-along-12.0).coerceAtLeast(0.0)*1.7+(along-prev-max(35.0,fix.speedMps*5.0)).coerceAtLeast(0.0)*0.22
             }?:0.0
@@ -83,7 +83,7 @@ object NavigationMathV3 {
 }
 
 /** Single authoritative motion state, bounded prediction and reroute hysteresis. */
-class NavigationCoreV3(private val offRouteSamplesRequired:Int=3,private val onRouteSamplesRequired:Int=3) {
+class NavigationCoreV3(private val offRouteSamplesRequired:Int=4,private val onRouteSamplesRequired:Int=3) {
     private var route:RoadRouteV3?=null
     private var cumulative=doubleArrayOf()
     private var progressM=0.0
@@ -99,9 +99,12 @@ class NavigationCoreV3(private val offRouteSamplesRequired:Int=3,private val onR
     private var lastFix:LocationFixV3?=null
 
     @Synchronized fun start(newRoute:RoadRouteV3,fix:LocationFixV3):NavigationFrameV3 {
-        route=newRoute;cumulative=NavigationMathV3.cumulative(newRoute.points)
-        val match=NavigationMathV3.match(newRoute.points,cumulative,fix,null)?:error("Unable to match starting fix")
+        val newCumulative=NavigationMathV3.cumulative(newRoute.points)
+        val match=NavigationMathV3.match(newRoute.points,newCumulative,fix,null)?:error("Unable to match starting fix")
         require(match.lateralM<=max(45.0,min(90.0,fix.accuracyM*2.0))){"Starting fix is too far from road geometry"}
+        // Validate the new route before replacing the active route; failed starts leave
+        // the previous navigation session intact.
+        route=newRoute;cumulative=newCumulative
         progressM=match.distanceAlongM;anchorProgressM=progressM;anchorTimeMs=fix.elapsedMs;correctionM=0.0
         speedMps=fix.speedMps.coerceIn(0.0,45.0);bearingDeg=fix.bearingDeg?:match.roadBearingDeg
         lateralErrorM=match.lateralM;offCount=0;onCount=0;phase=NavigationPhaseV3.NAVIGATING;lastFix=fix
@@ -110,15 +113,17 @@ class NavigationCoreV3(private val offRouteSamplesRequired:Int=3,private val onR
 
     @Synchronized fun update(fix:LocationFixV3):NavigationFrameV3 {
         val active=route?:return emptyFrame(fix)
-        if(fix.accuracyM>100.0){phase=NavigationPhaseV3.LOCATION_UNRELIABLE;lastFix=fix;return frame(fix.elapsedMs)}
+        if(fix.accuracyM>35.0){phase=NavigationPhaseV3.LOCATION_UNRELIABLE;lastFix=fix;return frame(fix.elapsedMs)}
         val match=NavigationMathV3.match(active.points,cumulative,fix,progressM)
         if(match==null){
             offCount++;onCount=0
             if(offCount>=offRouteSamplesRequired)phase=NavigationPhaseV3.REROUTE_REQUIRED
             lastFix=fix;return frame(fix.elapsedMs)
         }
-        val limit=max(18.0,min(65.0,fix.accuracyM*1.65))
-        val headingGood=fix.bearingDeg==null||fix.speedMps<2.5||fix.accuracyM>35.0||NavigationMathV3.angle(match.roadBearingDeg,fix.bearingDeg)<=72.0
+        val limit=max(30.0,min(75.0,fix.accuracyM*2.0))
+        // Course can wobble at low speed; only a high-quality, sustained heading
+        // disagreement is allowed to contribute to an off-route decision.
+        val headingGood=fix.bearingDeg==null||fix.speedMps<4.0||fix.accuracyM>25.0||NavigationMathV3.angle(match.roadBearingDeg,fix.bearingDeg)<=105.0
         val onRoad=match.lateralM<=limit&&headingGood
         if(onRoad){
             onCount++;offCount=0
