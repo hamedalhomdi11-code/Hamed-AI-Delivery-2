@@ -426,8 +426,12 @@ private fun HamedDriverApp() {
         if(workActive && !orderActive && autoMode) {
             val best=clusters.firstOrNull()
             val old=target
-            if(best!=null && (old==null || old.id !in clusters.map { it.id })) {
-                if(old?.id!=best.id) { target=best; route=null; targetArrivalAt=0L; dwellSecondsLeft=300; lastAutoSwitch=now; status="تم اختيار أفضل تجمع قريب؛ جارٍ توجيهك" }
+            // Keep the active destination stable while the driver moves. A refresh of
+            // the nearby discovery window must not silently replace the destination or
+            // trigger a new route merely because the current target is now farther away.
+            if(best!=null && old==null) {
+                target=best; route=null; targetArrivalAt=0L; dwellSecondsLeft=300
+                lastAutoSwitch=now; status="تم اختيار أفضل تجمع قريب؛ جارٍ توجيهك"
             }
         }
     }
@@ -599,7 +603,11 @@ private fun HamedDriverApp() {
             routeProgress=progress
             routeIndex=progress.segmentIndex
             routeProgressMeters=progress.distanceAlongMeters.toFloat()
-            val motionDistance=matched.distanceAlongMeters
+            // All visible navigation consumers are driven from the same accepted,
+            // monotonic route progress. Do not feed the raw map-match candidate into the
+            // predictor: doing so lets a noisy forward match pull the hidden position
+            // ahead of the confirmed progress and can make the route appear to jump.
+            val motionDistance=progress.distanceAlongMeters
             val heading=routeMotionPath?.adaptiveBearing(motionDistance,loc.speed,if(loc.hasBearing()) loc.bearing else 0f)
                 ?: routeBearingAtDistance(r.coordinates,motionDistance,if(loc.hasBearing()) loc.bearing else 0f)
             motionAnimator.updateFix(motionDistance,loc.speed,heading,SystemClock.elapsedRealtime())
