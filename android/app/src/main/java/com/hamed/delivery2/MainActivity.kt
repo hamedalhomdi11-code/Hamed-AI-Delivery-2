@@ -788,7 +788,6 @@ private fun HamedDriverApp() {
             }
         }
     }
-}
 
 private fun Location.toNavigationFixV3()=LocationFixV3(
     point=GeoPointV3(latitude,longitude),
