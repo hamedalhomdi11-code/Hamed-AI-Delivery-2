@@ -284,6 +284,19 @@ class DriverCoreTest {
         assertTrue(later.distanceAlongMeters<atCorrection.distanceAlongMeters+4.0)
     }
 
+    @Test fun continuousMotionBackwardGpsCorrectionNeverReversesRouteProgress() {
+        val motion=ContinuousNavigationMotion()
+        motion.reset(100.0,2f,90f,20_000L)
+        val atFix=motion.frame(20_600L)
+        motion.updateFix(atFix.distanceAlongMeters-20.0,2f,90f,20_600L)
+        var previous=motion.frame(20_600L).distanceAlongMeters
+        for(time in 20_650L..21_250L step 50L) {
+            val current=motion.frame(time).distanceAlongMeters
+            assertTrue("virtual route progress must remain monotonic",current+0.0001>=previous)
+            previous=current
+        }
+    }
+
     @Test fun gpsMotionFilterUsesFreshCompassWhenNearlyStationary() {
         val filter=GpsMotionFilter()
         filter.update(24.7136,46.6753,5f,1_000L,0f,0f)!!
