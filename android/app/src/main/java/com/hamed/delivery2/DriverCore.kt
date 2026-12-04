@@ -253,7 +253,7 @@ class GpsMotionFilter {
         val noiseDeadband=(accuracyBand*0.38).coerceIn(1.8,9.0)
         val reportedStop=reportedSpeed!=null && reportedSpeed<0.8f
         val derivedSpeed=when {
-            reportedStop && measured>maxOf(4.0,accuracyBand*0.8) -> displacementSpeed
+            reportedStop -> 0f
             reportedSpeed!=null -> reportedSpeed
             else -> displacementSpeed
         }.coerceIn(0f,45f)
