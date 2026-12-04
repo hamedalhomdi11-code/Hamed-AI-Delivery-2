@@ -35,6 +35,7 @@ class NavigationCoreV3Test {
         frame=core.update(fix(far,3000,bearing=90.0))
         frame=core.update(fix(far,4000,bearing=90.0))
         assertEquals(NavigationPhaseV3.REROUTE_REQUIRED,frame.phase)
+        assertTrue("Rejected off-road fixes must not jump forward on the stale route",frame.distanceAlongM<40.0)
     }
     @Test fun inaccurateGpsCannotTriggerArrival(){
         val core=NavigationCoreV3();core.start(route(),fix(road.first(),1000))
