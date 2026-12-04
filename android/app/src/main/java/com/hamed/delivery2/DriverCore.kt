@@ -226,7 +226,8 @@ class GpsMotionFilter {
 
     @Synchronized fun update(rawLatitude:Double,rawLongitude:Double,accuracy:Float,timeMillis:Long,rawBearing:Float?=null,rawSpeed:Float?=null):FilteredGpsFix? {
         if(!rawLatitude.isFinite() || !rawLongitude.isFinite() || rawLatitude !in -90.0..90.0 || rawLongitude !in -180.0..180.0) return null
-        if(accuracy>100f) return if(initialized) snapshot(accuracy,timeMillis) else null
+        if(!accuracy.isFinite() || accuracy<=0f || accuracy>45f) return null
+        if(initialized && timeMillis<=lastTime) return null
         if(!initialized) {
             initialized=true;latitude=rawLatitude;longitude=rawLongitude
             bearing=rawBearing ?: 0f
@@ -236,7 +237,7 @@ class GpsMotionFilter {
         }
         val dt=((timeMillis-lastTime).coerceAtLeast(1L))/1000.0
         val measured=ClusterEngine.distance(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
-        val plausible=(maxOf(35.0,(speed.coerceAtLeast(2f)*dt*2.8)+accuracy*1.8)).coerceAtMost(180.0)
+        val plausible=(maxOf(22.0,(speed.coerceAtLeast(1.5f)*dt*2.2)+accuracy.coerceAtMost(25f)*1.1)).coerceAtMost(110.0)
         if(dt<4.0 && measured>plausible) return snapshot(accuracy,timeMillis)
 
         // GPS fixes often wander several metres sideways even on a straight road.
@@ -244,7 +245,9 @@ class GpsMotionFilter {
         // when it is larger than the accuracy-dependent noise band.
         val elapsed=dt.coerceIn(0.05,2.0)
         val displacementSpeed=(measured/elapsed).coerceIn(0.0,45.0).toFloat()
-        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>0.6f }
+        // Android's valid zero-speed reading is meaningful: ignoring it turns stationary
+        // GPS drift into a fictitious high-speed movement and can trigger false reroutes.
+        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>=0f }
         val derivedSpeed=(reportedSpeed ?: displacementSpeed).coerceIn(0f,45f)
         val gpsCourse=if(rawBearing!=null && derivedSpeed>1.2f) rawBearing else bearingBetweenGps(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
         val freshCompass=compassBearing?.takeIf { timeMillis>=compassTimestamp && timeMillis-compassTimestamp<=2500L }

@@ -273,12 +273,13 @@ private fun HamedDriverApp() {
     var routeProgress by remember { mutableStateOf<RouteProgress?>(null) }
     var routeProgressMeters by remember { mutableFloatStateOf(0f) }
     var routeGeneration by remember { mutableIntStateOf(0) }
+    var routeGeometryOnly by remember { mutableStateOf(false) }
     val gpsFix=DriverLocation.current
-    val motionAnimator=remember { ContinuousNavigationMotion() }
+    val navigationCore=remember { NavigationCoreV3() }
+    var navigationFrame by remember { mutableStateOf<NavigationFrameV3?>(null) }
     val routeMotionPath=remember(route) { route?.let { RouteMotionPath(it.coordinates) } }
     val latestGpsFix by rememberUpdatedState(gpsFix)
     val latestRoute by rememberUpdatedState(route)
-    val latestRouteMotionPath by rememberUpdatedState(routeMotionPath)
     val latestMap by rememberUpdatedState(map)
     val latestFollowMe by rememberUpdatedState(followMe)
     val latestNavigationActive by rememberUpdatedState(workActive || orderActive || externalNavigationActive)
@@ -302,13 +303,11 @@ private fun HamedDriverApp() {
                 val fix=latestGpsFix
                 val activeMap=latestMap
                 if(activeRoute!=null) {
-                    val path=latestRouteMotionPath
-                    if(path!=null) {
-                        val motion=motionAnimator.frame(nowElapsed)
-                        val distance=motion.distanceAlongMeters.coerceIn(0.0,path.lengthMeters)
-                        val point=path.progressAtDistance(distance).point
-                        val speed=(fix?.speed ?: 0f).coerceIn(0f,45f)
-                        val heading=path.adaptiveBearing(distance,speed,motion.heading)
+                    val motion=navigationCore.frame(nowElapsed)
+                    val distance=motion.distanceAlongM.coerceIn(0.0,activeRoute.distanceMeters)
+                    val point=motion.point.lat to motion.point.lon
+                    val heading=motion.bearingDeg.toFloat()
+                    if(activeRoute.coordinates.size >= 2) {
                         // Let MapLibre's native camera animator interpolate between accepted
                         // GPS targets. Calling moveCamera on every frame bypassed its
                         // easing and caused visible micro-stutters, especially while turning.
@@ -438,40 +437,39 @@ private fun HamedDriverApp() {
     fun requestRoute(destination:RestaurantCluster,force:Boolean=false) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
-        if(busy || (!force && now-lastRouteAttempt<5000L)) return
+        if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
         lastRouteAttempt=now
         routeRequestToken += 1
         val requestToken=routeRequestToken
-        val forwardBearing=route?.let { routeBearingAtDistance(it.coordinates,routeProgressMeters.toDouble(),loc.bearing) }
-        val gpsBearing=loc.bearing.takeIf { loc.hasBearing() && loc.hasSpeed() && loc.speed>1.5f }
-        val bearingAligned=gpsBearing!=null && forwardBearing!=null && abs(((gpsBearing-forwardBearing+540f)%360f)-180f)<90f
-        val initialBearing=if(bearingAligned) gpsBearing else forwardBearing ?: gpsBearing
-        routeGeneration+=1;routeProgress=null;routeProgressMeters=0f;routeUiDistance=0f;routeIndex=0
-        motionAnimator.reset(0.0,loc.speed,loc.bearing,SystemClock.elapsedRealtime())
         val destinationChanged=target?.id!=destination.id
+        val keepExistingMapState=route!=null && !destinationChanged
+        routeGeometryOnly=keepExistingMapState
         target=destination
         if(destinationChanged) { targetArrivalAt=0L;dwellSecondsLeft=300 }
-        busy=true; error=null; route=null; spokenInstructionIndex=-1
+        // Keep the currently displayed route and active navigation core alive while
+        // the replacement is calculated. A failed/stale request must not blank the map.
+        busy=true; error=null
         scope.launch {
             try {
-                val calculated=RiyadhRouter.route(loc.latitude,loc.longitude,destination.latitude,destination.longitude,english=!arabic,startBearing=initialBearing)
+                val bundle=RiyadhRoutingProviderV3.buildRoute(
+                    loc.toNavigationFixV3(),GeoPointV3(destination.latitude,destination.longitude),english=!arabic
+                )
                 if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
                     val currentFix=DriverLocation.current ?: loc
-                    val initialMatch=matchForwardRouteProgress(calculated.coordinates,currentFix.latitude,currentFix.longitude)
-                    val initialPath=RouteMotionPath(calculated.coordinates)
-                    val initialHeading=initialPath.adaptiveBearing(initialMatch.distanceAlongMeters,currentFix.speed,currentFix.bearing)
-                    val progressNow=System.currentTimeMillis()
-                    val motionNow=SystemClock.elapsedRealtime()
-                    routeProgress=initialMatch.copy(timeMillis=progressNow)
-                    routeProgressMeters=initialMatch.distanceAlongMeters.toFloat()
-                    routeUiDistance=initialMatch.distanceAlongMeters.toFloat()
-                    motionAnimator.reset(initialMatch.distanceAlongMeters,currentFix.speed,initialHeading,motionNow)
-                    route=calculated
+                    val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                    navigationFrame=initialFrame
+                    val initialMatch=routeProgressAtDistance(bundle.displayPlan.coordinates,initialFrame.distanceAlongM)
+                        .copy(deviationMeters=initialFrame.lateralErrorM,timeMillis=System.currentTimeMillis())
+                    routeProgress=initialMatch
+                    routeProgressMeters=initialFrame.distanceAlongM.toFloat()
+                    routeUiDistance=initialFrame.distanceAlongM.toFloat()
+                    route=bundle.displayPlan
                     routeIndex=initialMatch.segmentIndex
+                    spokenInstructionIndex=-1
                     status=if(arabic) {
-                        if(calculated.alternatives.isNotEmpty()) "تم العثور على مسار أمامي و${calculated.alternatives.size} مسارات بديلة" else "تم حساب المسار الأمامي"
+                        if(bundle.alternatives.isNotEmpty()) "تم حساب المسار عبر محرك V3 · بدائل: ${bundle.alternatives.size}" else "تم حساب المسار عبر محرك V3"
                     } else {
-                        if(calculated.alternatives.isNotEmpty()) "Forward route found with ${calculated.alternatives.size} alternatives" else "Forward route calculated"
+                        if(bundle.alternatives.isNotEmpty()) "V3 route calculated · alternatives: ${bundle.alternatives.size}" else "V3 route calculated"
                     }
                 }
             } catch(e:Exception) {
@@ -598,19 +596,14 @@ private fun HamedDriverApp() {
         val loc=DriverLocation.current ?: return@LaunchedEffect
         recalculate()
         route?.let { r ->
-            val matched=matchForwardRouteProgress(r.coordinates,loc.latitude,loc.longitude,routeProgress)
-            val progress=stabilizeForwardRouteProgress(r.coordinates,routeProgress,matched,loc.speed,loc.accuracy,loc.time)
+            val frame=navigationCore.update(loc.toNavigationFixV3())
+            navigationFrame=frame
+            val progress=routeProgressAtDistance(r.coordinates,frame.distanceAlongM)
+                .copy(deviationMeters=frame.lateralErrorM,timeMillis=loc.time)
             routeProgress=progress
             routeIndex=progress.segmentIndex
-            routeProgressMeters=progress.distanceAlongMeters.toFloat()
-            // All visible navigation consumers are driven from the same accepted,
-            // monotonic route progress. Do not feed the raw map-match candidate into the
-            // predictor: doing so lets a noisy forward match pull the hidden position
-            // ahead of the confirmed progress and can make the route appear to jump.
-            val motionDistance=progress.distanceAlongMeters
-            val heading=routeMotionPath?.adaptiveBearing(motionDistance,loc.speed,if(loc.hasBearing()) loc.bearing else 0f)
-                ?: routeBearingAtDistance(r.coordinates,motionDistance,if(loc.hasBearing()) loc.bearing else 0f)
-            motionAnimator.updateFix(motionDistance,loc.speed,heading,SystemClock.elapsedRealtime())
+            routeProgressMeters=frame.distanceAlongM.toFloat()
+            routeUiDistance=frame.distanceAlongM.toFloat()
 
             val next=r.instructions.firstOrNull { it.atRouteIndex>=routeIndex && it.atRouteIndex>spokenInstructionIndex }
             val distanceAhead=next?.let { routeDistanceToInstruction(r,routeProgressMeters.toDouble(),it) }
@@ -623,12 +616,13 @@ private fun HamedDriverApp() {
                     if(result==TextToSpeech.SUCCESS) spokenInstructionIndex=next.atRouteIndex
                 }
             }
-            val deviation=maxOf(nearestRouteDistance(r.coordinates,loc.latitude,loc.longitude),progress.deviationMeters)
-            offRouteCount=if(deviation>OffRouteRules.CONSECUTIVE_DEVIATION_METERS && loc.accuracy<=35f) offRouteCount+1 else 0
             val now=System.currentTimeMillis()
-            if(OffRouteRules.shouldReroute(deviation,loc.accuracy.toDouble(),offRouteCount,now-lastRerouteAt) && !busy) {
-                lastRerouteAt=now;offRouteCount=0;status=if(arabic) "انحراف عن المسار؛ إعادة التوجيه الآن" else "Off route — recalculating now"
+            if(frame.phase==NavigationPhaseV3.REROUTE_REQUIRED && !busy && now-lastRerouteAt>=5000L) {
+                lastRerouteAt=now
+                status=if(arabic) "اكتُشف الانحراف؛ يجري إنشاء مسار جديد من موقعك الحالي" else "Off route detected; recalculating from your current location"
                 target?.let { requestRoute(it,force=true) }
+            } else if(frame.phase==NavigationPhaseV3.LOCATION_UNRELIABLE) {
+                status=if(arabic) "إشارة GPS ضعيفة؛ ننتظر قراءة أدق قبل تعديل المسار" else "GPS accuracy is poor; waiting for a better fix"
             }
         }
         target?.let { active -> if((workActive && !orderActive || externalNavigationActive) && route==null && !busy && DriverLocation.tracking) requestRoute(active) }
@@ -684,7 +678,7 @@ private fun HamedDriverApp() {
                     LaunchedEffect(clusters,map,DriverLocation.current,orderActive,workActive) { map?.let { updateClusterSource(it,if(orderActive || !workActive) emptyList() else clusters,DriverLocation.current,3000.0) } }
                     LaunchedEffect(target,map) { map?.let { updateDestinationSource(it,target) } }
                     LaunchedEffect(route,map,routeGeometryFrame,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeStatic=false) else clearRouteSources(m) } }
-                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false) } }
+                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
                         if(workActive && !orderActive) GlowButton("⇄",if(arabic) "تبديل التجمع" else "Switch hotspot") {
@@ -799,7 +793,15 @@ private fun HamedDriverApp() {
             }
         }
     }
+
 }
+private fun Location.toNavigationFixV3()=LocationFixV3(
+    point=GeoPointV3(latitude,longitude),
+    accuracyM=accuracy.toDouble().coerceAtLeast(0.0),
+    speedMps=speed.toDouble().coerceAtLeast(0.0),
+    bearingDeg=if(hasBearing()) bearing.toDouble() else null,
+    elapsedMs=SystemClock.elapsedRealtime()
+)
 
 private fun comicArabic(instruction:String):String {
     val prefix=when {

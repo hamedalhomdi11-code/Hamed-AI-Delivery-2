@@ -99,7 +99,7 @@ class LocationTrackingService : Service() {
         if (provider == null) { stopSelf(); return }
         val callback = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                val filtered = gpsFilter.update(location.latitude,location.longitude,if(location.hasAccuracy()) location.accuracy else 50f,location.time,if(location.hasBearing()) location.bearing else null,if(location.hasSpeed()) location.speed else null) ?: return
+                val filtered = gpsFilter.update(location.latitude,location.longitude,if(location.hasAccuracy()) location.accuracy else 45f,location.time,if(location.hasBearing()) location.bearing else null,if(location.hasSpeed()) location.speed else null) ?: return
                 val prefs = getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
                 prefs.edit()
                     .putString("lat", filtered.latitude.toString())
