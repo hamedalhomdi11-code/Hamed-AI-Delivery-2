@@ -129,6 +129,20 @@ class NavigationCoreV3(private val offRouteSamplesRequired:Int=3,private val onR
             offCount++;onCount=0
             phase=if(offCount>=offRouteSamplesRequired)NavigationPhaseV3.REROUTE_REQUIRED else NavigationPhaseV3.OFF_ROUTE
         }
+        // A rejected off-road fix must never drag progress forward onto a nearby
+        // parallel/stale route segment. Keep prediction bounded while the caller
+        // requests a fresh route from the actual GPS fix.
+        if(!onRoad){
+            val predictedOffRoad=predictedProgress(fix.elapsedMs)
+            anchorProgressM=predictedOffRoad
+            anchorTimeMs=fix.elapsedMs
+            correctionM=0.0
+            speedMps=fix.speedMps.coerceIn(0.0,45.0)
+            lateralErrorM=match.lateralM
+            lastFix=fix
+            return frame(fix.elapsedMs)
+        }
+
         val predicted=predictedProgress(fix.elapsedMs)
         val observed=match.distanceAlongM.coerceAtLeast(progressM-2.0)
         anchorProgressM=predicted;anchorTimeMs=fix.elapsedMs
