@@ -273,6 +273,7 @@ private fun HamedDriverApp() {
     var routeProgress by remember { mutableStateOf<RouteProgress?>(null) }
     var routeProgressMeters by remember { mutableFloatStateOf(0f) }
     var routeGeneration by remember { mutableIntStateOf(0) }
+    var routeGeometryOnly by remember { mutableStateOf(false) }
     val gpsFix=DriverLocation.current
     val navigationCore=remember { NavigationCoreV3() }
     var navigationFrame by remember { mutableStateOf<NavigationFrameV3?>(null) }
@@ -436,16 +437,18 @@ private fun HamedDriverApp() {
     fun requestRoute(destination:RestaurantCluster,force:Boolean=false) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
-        if(busy || (!force && now-lastRouteAttempt<5000L)) return
+        if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
         lastRouteAttempt=now
         routeRequestToken += 1
         val requestToken=routeRequestToken
-        routeGeneration+=1;routeProgress=null;routeProgressMeters=0f;routeUiDistance=0f;routeIndex=0
-        navigationCore.clear();navigationFrame=null
         val destinationChanged=target?.id!=destination.id
+        val keepExistingMapState=route!=null && !destinationChanged
+        routeGeometryOnly=keepExistingMapState
         target=destination
         if(destinationChanged) { targetArrivalAt=0L;dwellSecondsLeft=300 }
-        busy=true; error=null; route=null; spokenInstructionIndex=-1
+        // Keep the currently displayed route and active navigation core alive while
+        // the replacement is calculated. A failed/stale request must not blank the map.
+        busy=true; error=null
         scope.launch {
             try {
                 val bundle=RiyadhRoutingProviderV3.buildRoute(
@@ -462,6 +465,8 @@ private fun HamedDriverApp() {
                     routeUiDistance=initialFrame.distanceAlongM.toFloat()
                     route=bundle.displayPlan
                     routeIndex=initialMatch.segmentIndex
+                    routeGeneration+=1
+                    spokenInstructionIndex=-1
                     status=if(arabic) {
                         if(bundle.alternatives.isNotEmpty()) "تم حساب المسار عبر محرك V3 · بدائل: ${bundle.alternatives.size}" else "تم حساب المسار عبر محرك V3"
                     } else {
@@ -674,7 +679,7 @@ private fun HamedDriverApp() {
                     LaunchedEffect(clusters,map,DriverLocation.current,orderActive,workActive) { map?.let { updateClusterSource(it,if(orderActive || !workActive) emptyList() else clusters,DriverLocation.current,3000.0) } }
                     LaunchedEffect(target,map) { map?.let { updateDestinationSource(it,target) } }
                     LaunchedEffect(route,map,routeGeometryFrame,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeStatic=false) else clearRouteSources(m) } }
-                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false) } }
+                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
                         if(workActive && !orderActive) GlowButton("⇄",if(arabic) "تبديل التجمع" else "Switch hotspot") {
