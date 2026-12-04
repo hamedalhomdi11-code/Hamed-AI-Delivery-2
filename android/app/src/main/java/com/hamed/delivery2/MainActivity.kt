@@ -465,7 +465,6 @@ private fun HamedDriverApp() {
                     routeUiDistance=initialFrame.distanceAlongM.toFloat()
                     route=bundle.displayPlan
                     routeIndex=initialMatch.segmentIndex
-                    routeGeneration+=1
                     spokenInstructionIndex=-1
                     status=if(arabic) {
                         if(bundle.alternatives.isNotEmpty()) "تم حساب المسار عبر محرك V3 · بدائل: ${bundle.alternatives.size}" else "تم حساب المسار عبر محرك V3"
