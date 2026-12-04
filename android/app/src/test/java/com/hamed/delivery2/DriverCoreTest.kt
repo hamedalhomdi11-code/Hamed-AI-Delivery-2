@@ -385,7 +385,7 @@ class DriverCoreTest {
     @Test fun stationaryGpsNoiseDoesNotMoveMarkerOrRotateHeading() {
         val filter=GpsMotionFilter()
         val first=filter.update(24.7136,46.6753,5f,1_000L,90f,0f)!!
-        val next=filter.update(24.71361,46.67531,5f,1_700L,270f,0f)!!
+        val next=filter.update(24.71370,46.67531,5f,1_700L,270f,0f)!!
         assertEquals(first.latitude,next.latitude,0.0000001)
         assertEquals(first.longitude,next.longitude,0.0000001)
         assertEquals(first.bearing,next.bearing,0.001f)
