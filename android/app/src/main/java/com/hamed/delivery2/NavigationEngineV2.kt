@@ -163,7 +163,7 @@ class NavigationRouteEngine(
     suspend fun calculate(origin: NavFix, destination: NavCoordinate, english: Boolean): NavRoute = withContext(Dispatchers.IO) {
         require(origin.coordinate.latitude.isFinite() && origin.coordinate.longitude.isFinite())
         require(destination.latitude.isFinite() && destination.longitude.isFinite())
-        val reliableHeading = origin.bearingDegrees.takeIf {
+        val reliableHeading = origin.bearingDegrees.toDouble().takeIf {
             origin.bearingReliable && origin.speedMetersPerSecond >= 2.2f && origin.accuracyMeters <= 35f
         }
         val candidates = fetch(origin.coordinate, destination, reliableHeading)
