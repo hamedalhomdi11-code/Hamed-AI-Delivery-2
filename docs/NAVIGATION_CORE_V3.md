@@ -25,3 +25,21 @@ The user authorized implementation on 2026-12-04. This branch is isolated from m
 4. Add provider-driven rerouting from the latest fix and prevent stale requests from replacing newer routes.
 5. Run Kotlin unit tests and Android CI; then validate on a physical device across Riyadh local streets and parallel carriageways.
 6. Publish APK only after CI artifact and package/signature checks succeed.
+
+
+## V3 app integration status
+
+The clean V3 branch now connects the Android navigation screen to `NavigationCoreV3` as its single motion/progress owner. The frame-clock camera and user marker read the V3 frame; route requests use `RiyadhRoutingProviderV3`; live GPS updates feed V3; persistent off-route state requests a fresh route from the current GPS fix. The former `ContinuousNavigationMotion` and `RiyadhRouter.route(...)` call paths have been removed from `MainActivity`.
+
+## Routing provider limitation
+
+`RiyadhRoutingProviderV3` currently calls the public OSRM demo endpoint over the network and consumes OpenStreetMap-derived driving routes, geometry, and maneuver steps. This is an integration adapter, not a self-hosted or offline Riyadh road graph. Turn restrictions and one-way rules are only as complete as the upstream OSM data; no claim of legal-route completeness is made. The public demo service has no production SLA. A production-grade release still requires a controlled routing deployment with a pinned Riyadh OSM extract, regular updates, service monitoring, and offline/fallback strategy.
+
+## Validation gates
+
+1. GitHub Actions must compile and run unit tests after this integration commit.
+2. Install the resulting APK on the physical Android phone and grant precise location while using the app.
+3. Test route planning on known one-way roads, parallel roads, divided roads, roundabouts, and legal U-turn locations in Riyadh.
+4. Test off-route recovery by safely stopping and moving to a nearby parallel street; confirm a new route starts from the new GPS fix.
+5. Compare maneuver timing, remaining distance, arrow, camera, and arrival state against the physical road and a trusted navigation reference.
+6. Do not call the navigation field-tested or production-ready until those device/road tests are completed and recorded.
