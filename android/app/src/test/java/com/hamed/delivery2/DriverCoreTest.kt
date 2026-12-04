@@ -371,4 +371,53 @@ class DriverCoreTest {
         assertTrue(routeDistanceToInstruction(route,0.0,RouteInstruction("bad",0.0,0.0,99))==null)
     }
 
+
+    @Test fun gpsMotionFilterRejectsImpossibleJumpInsteadOfRefreshingOldCoordinates() {
+        val filter=GpsMotionFilter()
+        filter.update(24.7136,46.6753,5f,1_000L,90f,8f)!!
+        val outlier=filter.update(24.7160,46.6780,5f,1_700L,90f,8f)
+        assertEquals(null,outlier)
+        val recovery=filter.update(24.71365,46.6753,5f,2_400L,90f,8f)
+        assertTrue(recovery!=null)
+        assertTrue(ClusterEngine.distance(24.7136,46.6753,recovery!!.latitude,recovery.longitude)<15.0)
+    }
+
+    @Test fun stationaryGpsNoiseDoesNotMoveMarkerOrRotateHeading() {
+        val filter=GpsMotionFilter()
+        val first=filter.update(24.7136,46.6753,5f,1_000L,90f,0f)!!
+        val next=filter.update(24.71361,46.67531,5f,1_700L,270f,0f)!!
+        assertEquals(first.latitude,next.latitude,0.0000001)
+        assertEquals(first.longitude,next.longitude,0.0000001)
+        assertEquals(first.bearing,next.bearing,0.001f)
+        assertEquals(0f,next.speed,0.001f)
+    }
+
+    @Test fun v3RoadMatcherStaysNearPreviousProgressOnParallelReturnRoad() {
+        val points=listOf(
+            GeoPointV3(24.0,46.0),
+            GeoPointV3(24.002,46.0),
+            GeoPointV3(24.002,46.0002),
+            GeoPointV3(24.0,46.0002)
+        )
+        val cumulative=NavigationMathV3.cumulative(points)
+        val fix=LocationFixV3(GeoPointV3(24.001,46.00018),5.0,4.0,180.0,10_000L)
+        val match=NavigationMathV3.match(points,cumulative,fix,100.0)!!
+        assertTrue("must not jump to the nearby parallel return leg",match.segmentIndex<=1)
+        assertTrue(match.distanceAlongM<200.0)
+    }
+
+    @Test fun v3CameraHeadingFacesAheadAlongRoadInsteadOfLaggingBehindGpsCourse() {
+        val route=RoadRouteV3(
+            listOf(GeoPointV3(24.0,46.0),GeoPointV3(24.0,46.01)),
+            1_000.0,100.0,emptyList(),"test"
+        )
+        val fix=LocationFixV3(GeoPointV3(24.0,46.0001),5.0,10.0,0.0,1_000L)
+        val frame=NavigationCoreV3().start(route,fix)
+        assertTrue("camera should quickly align with the eastbound road",frame.bearingDeg in 55.0..110.0)
+    }
+
+    @Test fun cameraTransitionFinishesBeforeNextGpsFix() {
+        assertTrue(adaptiveHeadingTransitionMillis(0f,90f) in 170..330)
+        assertTrue(adaptiveHeadingTransitionMillis(25f,90f)<adaptiveHeadingTransitionMillis(2f,90f))
+    }
 }
