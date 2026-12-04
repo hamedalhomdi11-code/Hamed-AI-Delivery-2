@@ -333,12 +333,11 @@ class DriverCoreTest {
         assertTrue(bounded.distanceAlongMeters-previous.distanceAlongMeters<=18.0)
     }
 
-    @Test fun gpsMotionFilterRejectsLargeSingleFixJump() {
+    @Test fun gpsMotionFilterRejectsLargeSingleFixJumpWithoutPublishingStaleFix() {
         val filter=GpsMotionFilter()
-        val a=filter.update(24.7136,46.6753,6f,1_000L)!!
-        val b=filter.update(24.75,46.72,6f,1_800L)!!
-        assertEquals(a.latitude,b.latitude,0.0000001)
-        assertEquals(a.longitude,b.longitude,0.0000001)
+        filter.update(24.7136,46.6753,6f,1_000L)!!
+        val b=filter.update(24.75,46.72,6f,1_800L)
+        assertTrue(b==null)
     }
 
     @Test fun predictionConnectorAndManeuverWindowAreBounded() {
