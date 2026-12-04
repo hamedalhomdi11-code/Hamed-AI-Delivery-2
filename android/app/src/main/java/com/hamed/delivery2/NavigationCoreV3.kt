@@ -56,8 +56,15 @@ object NavigationMathV3 {
         if(points.size<2 || cumulative.size!=points.size)return null
         val latScale=111320.0;val lonScale=111320.0*cos(Math.toRadians(fix.point.lat)).coerceAtLeast(0.01)
         val headingReliable=fix.bearingDeg!=null && fix.speedMps>=4.0 && fix.accuracyM<=25.0
+        // Keep matching local to the driver's current route progress. Searching the
+        // entire polyline lets a nearby parallel return leg win and teleports the arrow.
+        val lowerAlong=(previousAlongM?.minus(max(22.0,fix.accuracyM*1.4)) ?: 0.0).coerceAtLeast(0.0)
+        val forwardWindow=max(90.0,fix.speedMps*8.0+fix.accuracyM*2.5+35.0)
+        val upperAlong=previousAlongM?.plus(forwardWindow) ?: cumulative.last()
+        val firstSegment=(cumulative.indexOfLast { it<=lowerAlong }.coerceAtLeast(0)-1).coerceAtLeast(0)
+        val lastSegment=cumulative.indexOfFirst { it>=upperAlong }.let { if(it<0) points.lastIndex-1 else it.coerceAtMost(points.lastIndex-1) }
         var best:MatchV3?=null
-        for(i in 0 until points.lastIndex){
+        for(i in firstSegment..max(firstSegment,lastSegment)){
             val a=points[i];val b=points[i+1]
             val ax=(a.lon-fix.point.lon)*lonScale;val ay=(a.lat-fix.point.lat)*latScale
             val bx=(b.lon-fix.point.lon)*lonScale;val by=(b.lat-fix.point.lat)*latScale
@@ -67,9 +74,9 @@ object NavigationMathV3 {
             val lateral=hypot(ax+t*dx,ay+t*dy)
             val along=cumulative[i]+(cumulative[i+1]-cumulative[i])*t
             val roadBearing=bearing(a,b)
-            val headingPenalty=if(headingReliable) angle(roadBearing,fix.bearingDeg!!)*0.35 else 0.0
+            val headingPenalty=if(headingReliable) angle(roadBearing,fix.bearingDeg!!)*0.55 else 0.0
             val continuityPenalty=previousAlongM?.let { prev ->
-                (prev-along-12.0).coerceAtLeast(0.0)*1.7+(along-prev-max(35.0,fix.speedMps*5.0)).coerceAtLeast(0.0)*0.22
+                (prev-along-8.0).coerceAtLeast(0.0)*2.2+(along-prev-max(28.0,fix.speedMps*4.5)).coerceAtLeast(0.0)*0.38
             }?:0.0
             val score=lateral+headingPenalty+continuityPenalty
             if(best==null||score<best.score)best=MatchV3(lerp(a,b,t),i,t,lateral,along,roadBearing,score)
@@ -120,10 +127,10 @@ class NavigationCoreV3(private val offRouteSamplesRequired:Int=4,private val onR
             if(offCount>=offRouteSamplesRequired)phase=NavigationPhaseV3.REROUTE_REQUIRED
             lastFix=fix;return frame(fix.elapsedMs)
         }
-        val limit=max(30.0,min(75.0,fix.accuracyM*2.0))
+        val limit=max(18.0,min(42.0,fix.accuracyM*1.25+8.0))
         // Course can wobble at low speed; only a high-quality, sustained heading
         // disagreement is allowed to contribute to an off-route decision.
-        val headingGood=fix.bearingDeg==null||fix.speedMps<4.0||fix.accuracyM>25.0||NavigationMathV3.angle(match.roadBearingDeg,fix.bearingDeg)<=105.0
+        val headingGood=fix.bearingDeg==null||fix.speedMps<4.0||fix.accuracyM>25.0||NavigationMathV3.angle(match.roadBearingDeg,fix.bearingDeg)<=100.0
         val onRoad=match.lateralM<=limit&&headingGood
         if(onRoad){
             onCount++;offCount=0
@@ -168,7 +175,22 @@ class NavigationCoreV3(private val offRouteSamplesRequired:Int=4,private val onR
         val active=route?:return emptyFrame(lastFix)
         val d=predictedProgress(nowElapsedMs);val point=NavigationMathV3.interpolate(active.points,cumulative,d)
         val i=cumulative.indexOfLast{it<=d}.coerceIn(0,active.points.lastIndex-1)
-        val displayBearing=NavigationMathV3.smoothBearing(bearingDeg,NavigationMathV3.bearing(active.points[i],active.points[i+1]),0.18)
+        // Average bearings around a speed-dependent look-ahead point. This anticipates
+        // bends without snapping at vertices or waiting until the driver reaches the turn.
+        fun bearingAt(distance:Double):Double {
+            val index=cumulative.indexOfLast { it<=distance.coerceIn(0.0,cumulative.last()) }.coerceIn(0,active.points.lastIndex-1)
+            return NavigationMathV3.bearing(active.points[index],active.points[index+1])
+        }
+        val lookAhead=(5.0+speedMps*0.75).coerceIn(5.0,18.0)
+        val samples=listOf((d-3.0) to 0.7,d to 1.0,(d+lookAhead*0.55) to 1.5,(d+lookAhead) to 1.0)
+        var headingX=0.0;var headingY=0.0
+        for((sampleDistance,weight) in samples) {
+            val angle=Math.toRadians(bearingAt(sampleDistance))
+            headingX+=sin(angle)*weight;headingY+=cos(angle)*weight
+        }
+        val roadHeading=if(hypot(headingX,headingY)<1e-8) bearingAt(d) else (Math.toDegrees(atan2(headingX,headingY))+360.0)%360.0
+        val blend=if(speedMps<1.5) 0.22 else if(speedMps<5.0) 0.62 else 0.84
+        val displayBearing=NavigationMathV3.smoothBearing(bearingDeg,roadHeading,blend)
         val next=active.maneuvers.firstOrNull{it.routeDistanceM>=d+4.0}
         return NavigationFrameV3(point,displayBearing,speedMps,d,(cumulative.last()-d).coerceAtLeast(0.0),lateralErrorM,next,phase,active.provider)
     }
