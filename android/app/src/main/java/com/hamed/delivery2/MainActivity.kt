@@ -306,6 +306,7 @@ private fun HamedDriverApp() {
                     val distance=motion.distanceAlongM.coerceIn(0.0,activeRoute.distanceMeters)
                     val point=motion.point.lat to motion.point.lon
                     val heading=motion.bearingDeg.toFloat()
+                    if(activeRoute.coordinates.size >= 2) {
                         // Let MapLibre's native camera animator interpolate between accepted
                         // GPS targets. Calling moveCamera on every frame bypassed its
                         // easing and caused visible micro-stutters, especially while turning.
