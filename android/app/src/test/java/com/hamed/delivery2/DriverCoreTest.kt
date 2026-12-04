@@ -234,8 +234,8 @@ class DriverCoreTest {
         )
         val heading=adaptiveRouteBearing(route,routeLengthMeters(route)*0.5,12f)
         assertTrue(heading.isFinite() && heading in 0f..360f)
-        assertTrue(adaptiveHeadingTransitionMillis(0f,180f) in 280..650)
-        assertTrue(adaptiveHeadingTransitionMillis(35f,15f) in 280..650)
+        assertTrue(adaptiveHeadingTransitionMillis(0f,180f) in 170..330)
+        assertTrue(adaptiveHeadingTransitionMillis(35f,15f) in 170..330)
     }
 
     @Test fun compassHeadingWrapsAcrossNorthWithoutLargeReverseTurn() {
@@ -376,7 +376,7 @@ class DriverCoreTest {
         val filter=GpsMotionFilter()
         filter.update(24.7136,46.6753,5f,1_000L,90f,8f)!!
         val outlier=filter.update(24.7160,46.6780,5f,1_700L,90f,8f)
-        assertEquals(null,outlier)
+        assertTrue(outlier==null)
         val recovery=filter.update(24.71365,46.6753,5f,2_400L,90f,8f)
         assertTrue(recovery!=null)
         assertTrue(ClusterEngine.distance(24.7136,46.6753,recovery!!.latitude,recovery.longitude)<15.0)
