@@ -274,7 +274,10 @@ private fun HamedDriverApp() {
     var routeProgressMeters by remember { mutableFloatStateOf(0f) }
     var routeGeneration by remember { mutableIntStateOf(0) }
     val gpsFix=DriverLocation.current
-    val motionAnimator=remember { ContinuousNavigationMotion() }
+    val motionAnimator=remember { ContinuousNavigationMotion() } // legacy controller retained but inactive
+    val navigationEngine=remember { NavigationRouteEngine() }
+    val navigationSession=remember { NavigationSession() }
+    var activeNavRoute by remember { mutableStateOf<NavRoute?>(null) }
     val routeMotionPath=remember(route) { route?.let { RouteMotionPath(it.coordinates) } }
     val latestGpsFix by rememberUpdatedState(gpsFix)
     val latestRoute by rememberUpdatedState(route)
@@ -287,8 +290,7 @@ private fun HamedDriverApp() {
     val animatedRouteDistance=routeUiDistance
     val predictedDisplayDistance=routeUiDistance.toDouble()
 
-    // One frame-clock owns camera + marker motion. Per-frame coordinates are deliberately
-    // kept out of Compose state so the entire screen is not recomposed 60 times per second.
+    // New NavigationSession is the single source for route progress, arrow and camera.
     LaunchedEffect(routeGeneration,DriverLocation.tracking) {
         var lastMarkerFrame=0L
         var lastGeometryFrame=0L
@@ -301,71 +303,55 @@ private fun HamedDriverApp() {
                 val activeRoute=latestRoute
                 val fix=latestGpsFix
                 val activeMap=latestMap
-                if(activeRoute!=null) {
-                    val path=latestRouteMotionPath
-                    if(path!=null) {
-                        val motion=motionAnimator.frame(nowElapsed)
-                        val distance=motion.distanceAlongMeters.coerceIn(0.0,path.lengthMeters)
-                        val point=path.progressAtDistance(distance).point
-                        val speed=(fix?.speed ?: 0f).coerceIn(0f,45f)
-                        val heading=path.adaptiveBearing(distance,speed,motion.heading)
-                        // Let MapLibre's native camera animator interpolate between accepted
-                        // GPS targets. Calling moveCamera on every frame bypassed its
-                        // easing and caused visible micro-stutters, especially while turning.
-                        if(activeMap!=null && latestFollowMe && fix!=null && fix.time!=lastCameraFixTime) {
-                            val current=activeMap.cameraPosition
-                            activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder(current)
-                                    .target(LatLng(point.first,point.second))
-                                    .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
-                                    .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                    .bearing((((heading%360f)+360f)%360f).toDouble())
-                                    .build()
-                            ),780)
-                            lastCameraFixTime=fix.time
-                        }
-                        if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
-                            updateUserSourceFrame(activeMap,point.first,point.second,heading)
-                            lastMarkerFrame=frameNanos
-                        }
-                        if(frameNanos-lastGeometryFrame>=200_000_000L) {
-                            routeUiDistance=distance.toFloat()
-                            routeGeometryFrame++
-                            lastGeometryFrame=frameNanos
-                        }
-                        if(frameNanos-lastUiFrame>=200_000_000L) {
-                            routeProgressMeters=distance.toFloat()
-                            lastUiFrame=frameNanos
-                        }
-                    }
-                } else if(fix!=null) {
-                    // Outside a route, bridge the GPS reporting interval with a bounded
-                    // short prediction rather than holding the camera at stale coordinates.
-                    val age=((nowWall-fix.time).coerceIn(0L,900L))/1000.0
-                    val speed=fix.speed.coerceIn(0f,45f)
-                    val point=projectGpsCoordinate(fix.latitude,fix.longitude,fix.bearing,speed*age)
-                    val heading=fix.bearing
-                    if(activeMap!=null && latestFollowMe && fix.time!=lastCameraFixTime) {
+                if(activeRoute!=null && activeNavRoute!=null) {
+                    val frame=navigationSession.frame(nowElapsed)
+                    val point=frame.coordinate
+                    val heading=frame.bearingDegrees
+                    if(activeMap!=null && latestFollowMe && fix!=null && fix.time!=lastCameraFixTime) {
                         val current=activeMap.cameraPosition
                         activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder(current)
-                                .target(LatLng(point.first,point.second))
+                            CameraPosition.Builder(current).target(LatLng(point.latitude,point.longitude))
                                 .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
                                 .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                .bearing((((heading%360f)+360f)%360f).toDouble())
-                                .build()
-                        ),780)
+                                .bearing((((heading%360f)+360f)%360f).toDouble()).build()
+                        ),650)
                         lastCameraFixTime=fix.time
                     }
                     if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
-                        updateUserSourceFrame(activeMap,point.first,point.second,heading)
+                        updateUserSourceFrame(activeMap,point.latitude,point.longitude,heading)
+                        lastMarkerFrame=frameNanos
+                    }
+                    if(frameNanos-lastGeometryFrame>=160_000_000L) {
+                        routeUiDistance=frame.distanceAlongMeters.toFloat()
+                        routeGeometryFrame++
+                        lastGeometryFrame=frameNanos
+                    }
+                    if(frameNanos-lastUiFrame>=160_000_000L) {
+                        routeProgressMeters=frame.distanceAlongMeters.toFloat()
+                        lastUiFrame=frameNanos
+                    }
+                } else if(fix!=null) {
+                    val age=((nowWall-fix.time).coerceIn(0L,700L))/1000.0
+                    val speed=fix.speed.coerceIn(0f,45f)
+                    val point=projectGpsCoordinate(fix.latitude,fix.longitude,fix.bearing,speed*age)
+                    if(activeMap!=null && latestFollowMe && fix.time!=lastCameraFixTime) {
+                        val current=activeMap.cameraPosition
+                        activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder(current).target(LatLng(point.first,point.second))
+                                .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
+                                .tilt(if(latestNavigationActive) 52.0 else current.tilt)
+                                .bearing((((fix.bearing%360f)+360f)%360f).toDouble()).build()
+                        ),650)
+                        lastCameraFixTime=fix.time
+                    }
+                    if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
+                        updateUserSourceFrame(activeMap,point.first,point.second,fix.bearing)
                         lastMarkerFrame=frameNanos
                     }
                 }
             }
         }
     }
-
 
 
     DisposableEffect(context) {
@@ -438,44 +424,63 @@ private fun HamedDriverApp() {
     fun requestRoute(destination:RestaurantCluster,force:Boolean=false) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
-        if(busy || (!force && now-lastRouteAttempt<5000L)) return
+        if(busy || (!force && now-lastRouteAttempt<2500L)) return
         lastRouteAttempt=now
         routeRequestToken += 1
         val requestToken=routeRequestToken
-        val forwardBearing=route?.let { routeBearingAtDistance(it.coordinates,routeProgressMeters.toDouble(),loc.bearing) }
-        val gpsBearing=loc.bearing.takeIf { loc.hasBearing() && loc.hasSpeed() && loc.speed>1.5f }
-        val bearingAligned=gpsBearing!=null && forwardBearing!=null && abs(((gpsBearing-forwardBearing+540f)%360f)-180f)<90f
-        val initialBearing=if(bearingAligned) gpsBearing else forwardBearing ?: gpsBearing
-        routeGeneration+=1;routeProgress=null;routeProgressMeters=0f;routeUiDistance=0f;routeIndex=0
-        motionAnimator.reset(0.0,loc.speed,loc.bearing,SystemClock.elapsedRealtime())
         val destinationChanged=target?.id!=destination.id
         target=destination
         if(destinationChanged) { targetArrivalAt=0L;dwellSecondsLeft=300 }
-        busy=true; error=null; route=null; spokenInstructionIndex=-1
+        routeGeneration+=1
+        routeProgress=null;routeProgressMeters=0f;routeUiDistance=0f;routeIndex=0
+        navigationSession.clear()
+        activeNavRoute=null
+        route=null
+        busy=true;error=null;spokenInstructionIndex=-1
+        val originFix=NavFix(
+            NavCoordinate(loc.latitude,loc.longitude),loc.accuracy,loc.speed,
+            if(loc.hasBearing()) loc.bearing else 0f,
+            loc.hasBearing() && loc.hasSpeed() && loc.speed>=2.2f && loc.accuracy<=35f,
+            SystemClock.elapsedRealtime()
+        )
         scope.launch {
             try {
-                val calculated=RiyadhRouter.route(loc.latitude,loc.longitude,destination.latitude,destination.longitude,english=!arabic,startBearing=initialBearing)
+                val calculated=navigationEngine.calculate(originFix,NavCoordinate(destination.latitude,destination.longitude),english=!arabic)
                 if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
-                    val currentFix=DriverLocation.current ?: loc
-                    val initialMatch=matchForwardRouteProgress(calculated.coordinates,currentFix.latitude,currentFix.longitude)
-                    val initialPath=RouteMotionPath(calculated.coordinates)
-                    val initialHeading=initialPath.adaptiveBearing(initialMatch.distanceAlongMeters,currentFix.speed,currentFix.bearing)
-                    val progressNow=System.currentTimeMillis()
-                    val motionNow=SystemClock.elapsedRealtime()
-                    routeProgress=initialMatch.copy(timeMillis=progressNow)
-                    routeProgressMeters=initialMatch.distanceAlongMeters.toFloat()
-                    routeUiDistance=initialMatch.distanceAlongMeters.toFloat()
-                    motionAnimator.reset(initialMatch.distanceAlongMeters,currentFix.speed,initialHeading,motionNow)
-                    route=calculated
-                    routeIndex=initialMatch.segmentIndex
-                    status=if(arabic) {
-                        if(calculated.alternatives.isNotEmpty()) "تم العثور على مسار أمامي و${calculated.alternatives.size} مسارات بديلة" else "تم حساب المسار الأمامي"
-                    } else {
-                        if(calculated.alternatives.isNotEmpty()) "Forward route found with ${calculated.alternatives.size} alternatives" else "Forward route calculated"
+                    val current=DriverLocation.current ?: loc
+                    val currentFix=NavFix(
+                        NavCoordinate(current.latitude,current.longitude),current.accuracy,current.speed,
+                        if(current.hasBearing()) current.bearing else calculated.initialBearing.toFloat(),
+                        current.hasBearing() && current.hasSpeed() && current.speed>=2.2f && current.accuracy<=35f,
+                        SystemClock.elapsedRealtime()
+                    )
+                    navigationSession.begin(calculated,currentFix)
+                    activeNavRoute=calculated
+                    val coordinates=calculated.geometry.map { it.latitude to it.longitude }
+                    val instructions=calculated.maneuvers.map { maneuver ->
+                        val index=coordinates.indices.minByOrNull { i ->
+                            NavigationGeometry.distance(NavCoordinate(coordinates[i].first,coordinates[i].second),maneuver.location)
+                        } ?: 0
+                        RouteInstruction(maneuver.instruction,maneuver.location.latitude,maneuver.location.longitude,index)
                     }
+                    val alternatives=calculated.alternatives.map { alternative ->
+                        RouteAlternative(alternative.geometry.map { it.latitude to it.longitude },alternative.distanceMeters,alternative.durationSeconds)
+                    }
+                    route=RoutePlan(coordinates,calculated.distanceMeters,calculated.durationSeconds,instructions,alternatives)
+                    val frame=navigationSession.frame(SystemClock.elapsedRealtime())
+                    routeProgressMeters=frame.distanceAlongMeters.toFloat()
+                    routeUiDistance=frame.distanceAlongMeters.toFloat()
+                    routeIndex=coordinates.indices.minByOrNull { i ->
+                        NavigationGeometry.distance(NavCoordinate(coordinates[i].first,coordinates[i].second),frame.coordinate)
+                    } ?: 0
+                    routeProgress=RouteProgress(routeIndex,0.0,frame.distanceAlongMeters,frame.coordinate.latitude to frame.coordinate.longitude,0.0,System.currentTimeMillis())
+                    status=if(arabic) "محرك الملاحة الجديد: تم حساب المسار ("+calculated.alternatives.size+" بدائل)" else "New navigation engine: route calculated ("+calculated.alternatives.size+" alternatives)"
                 }
             } catch(e:Exception) {
-                if(requestToken==routeRequestToken) error=e.message ?: "تعذر حساب المسار"
+                if(requestToken==routeRequestToken) {
+                    error=e.message ?: "تعذر حساب المسار"
+                    status=if(arabic) "تعذر إنشاء مسار موثوق؛ لم يتم تفعيل توجيه غير مؤكد" else "No reliable route found; unsafe guidance was not activated"
+                }
             } finally {
                 if(requestToken==routeRequestToken) busy=false
             }
@@ -594,44 +599,47 @@ private fun HamedDriverApp() {
             kotlinx.coroutines.delay(1000)
         }
     }
-    LaunchedEffect(DriverLocation.current?.latitude,DriverLocation.current?.longitude,gpsFix?.speed,route,voiceEnabled,speechReady) {
+    LaunchedEffect(DriverLocation.current?.latitude,DriverLocation.current?.longitude,gpsFix?.speed,activeNavRoute,voiceEnabled,speechReady) {
         val loc=DriverLocation.current ?: return@LaunchedEffect
         recalculate()
-        route?.let { r ->
-            val matched=matchForwardRouteProgress(r.coordinates,loc.latitude,loc.longitude,routeProgress)
-            val progress=stabilizeForwardRouteProgress(r.coordinates,routeProgress,matched,loc.speed,loc.accuracy,loc.time)
-            routeProgress=progress
-            routeIndex=progress.segmentIndex
-            routeProgressMeters=progress.distanceAlongMeters.toFloat()
-            // All visible navigation consumers are driven from the same accepted,
-            // monotonic route progress. Do not feed the raw map-match candidate into the
-            // predictor: doing so lets a noisy forward match pull the hidden position
-            // ahead of the confirmed progress and can make the route appear to jump.
-            val motionDistance=progress.distanceAlongMeters
-            val heading=routeMotionPath?.adaptiveBearing(motionDistance,loc.speed,if(loc.hasBearing()) loc.bearing else 0f)
-                ?: routeBearingAtDistance(r.coordinates,motionDistance,if(loc.hasBearing()) loc.bearing else 0f)
-            motionAnimator.updateFix(motionDistance,loc.speed,heading,SystemClock.elapsedRealtime())
-
-            val next=r.instructions.firstOrNull { it.atRouteIndex>=routeIndex && it.atRouteIndex>spokenInstructionIndex }
-            val distanceAhead=next?.let { routeDistanceToInstruction(r,routeProgressMeters.toDouble(),it) }
-            val voiceLeadMeters=maneuverVoiceLeadMeters(gpsFix?.speed ?: 0f)
-            if(next!=null && distanceAhead!=null && distanceAhead<=voiceLeadMeters) {
-                if(!voiceEnabled) spokenInstructionIndex=next.atRouteIndex
-                else if(speechReady) {
-                    val spoken=if(arabic) comicArabic(next.text) else comicEnglish(next.text)
-                    val result=speechEngine?.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,"maneuver-"+next.atRouteIndex)
-                    if(result==TextToSpeech.SUCCESS) spokenInstructionIndex=next.atRouteIndex
+        val nav=activeNavRoute
+        if(nav!=null && route!=null) {
+            val fix=NavFix(
+                NavCoordinate(loc.latitude,loc.longitude),loc.accuracy,loc.speed,
+                if(loc.hasBearing()) loc.bearing else 0f,
+                loc.hasBearing() && loc.hasSpeed() && loc.speed>=2.2f && loc.accuracy<=35f,
+                SystemClock.elapsedRealtime()
+            )
+            val state=navigationSession.update(fix)
+            val frame=state.frame ?: navigationSession.frame(SystemClock.elapsedRealtime())
+            routeProgressMeters=frame.distanceAlongMeters.toFloat()
+            routeUiDistance=frame.distanceAlongMeters.toFloat()
+            routeIndex=nav.geometry.indices.minByOrNull { i -> NavigationGeometry.distance(nav.geometry[i],frame.coordinate) } ?: 0
+            routeProgress=RouteProgress(routeIndex,0.0,frame.distanceAlongMeters,frame.coordinate.latitude to frame.coordinate.longitude,0.0,System.currentTimeMillis())
+            val next=state.nextManeuver
+            val voiceLead=maneuverVoiceLeadMeters(gpsFix?.speed ?: 0f)
+            if(next!=null && next.distanceFromStartMeters-frame.distanceAlongMeters<=voiceLead && next.distanceFromStartMeters-frame.distanceAlongMeters>=0.0) {
+                val maneuverIndex=nav.maneuvers.indexOf(next)
+                if(maneuverIndex>spokenInstructionIndex) {
+                    if(!voiceEnabled) spokenInstructionIndex=maneuverIndex
+                    else if(speechReady) {
+                        val spoken=if(arabic) comicArabic(next.instruction) else comicEnglish(next.instruction)
+                        val result=speechEngine?.speak(spoken,TextToSpeech.QUEUE_FLUSH,null,"new-maneuver-"+maneuverIndex)
+                        if(result==TextToSpeech.SUCCESS) spokenInstructionIndex=maneuverIndex
+                    }
                 }
             }
-            val deviation=maxOf(nearestRouteDistance(r.coordinates,loc.latitude,loc.longitude),progress.deviationMeters)
-            offRouteCount=if(deviation>OffRouteRules.CONSECUTIVE_DEVIATION_METERS && loc.accuracy<=35f) offRouteCount+1 else 0
+            if(state.phase==NavPhase.ARRIVED) status=if(arabic) "وصلت إلى الوجهة وفق محرك الملاحة الجديد" else "Arrived according to the new navigation engine"
             val now=System.currentTimeMillis()
-            if(OffRouteRules.shouldReroute(deviation,loc.accuracy.toDouble(),offRouteCount,now-lastRerouteAt) && !busy) {
-                lastRerouteAt=now;offRouteCount=0;status=if(arabic) "انحراف عن المسار؛ إعادة التوجيه الآن" else "Off route — recalculating now"
+            if(state.phase==NavPhase.OFF_ROUTE && !busy && now-lastRerouteAt>=2500L) {
+                lastRerouteAt=now
+                status=if(arabic) "تم تأكيد الخروج عن الطريق؛ يجري حساب مسار جديد من موقعك الحالي" else "Off-route confirmed; recalculating from your current position"
                 target?.let { requestRoute(it,force=true) }
             }
         }
-        target?.let { active -> if((workActive && !orderActive || externalNavigationActive) && route==null && !busy && DriverLocation.tracking) requestRoute(active) }
+        target?.let { active ->
+            if((workActive && !orderActive || externalNavigationActive) && route==null && !busy && DriverLocation.tracking) requestRoute(active)
+        }
     }
     DisposableEffect(map) {
         val activeMap=map
