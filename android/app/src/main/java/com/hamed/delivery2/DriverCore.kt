@@ -598,8 +598,12 @@ class ContinuousNavigationMotion {
         anchorHeading=current.heading
         anchorTimeMillis=timeMillis
         anchorSpeed=speedMetersPerSecond.coerceIn(0f,45f).toDouble()
-        val maxCorrection=maxOf(3.0,anchorSpeed*0.9+2.0)
-        distanceCorrection=(distanceMeters.coerceAtLeast(0.0)-anchorDistance).coerceIn(-maxCorrection,maxCorrection)
+        val maxForwardCorrection=maxOf(3.0,anchorSpeed*0.9+2.0)
+        // A backward correction may slow the prediction, but must never make the
+        // virtual driver move backwards along the route during the easing window.
+        val maxBackwardCorrection=anchorSpeed*correctionDurationSeconds/1.5
+        distanceCorrection=(distanceMeters.coerceAtLeast(0.0)-anchorDistance)
+            .coerceIn(-maxBackwardCorrection,maxForwardCorrection)
         headingCorrection=shortestHeadingDelta(anchorHeading,((heading%360f)+360f)%360f)
     }
 
