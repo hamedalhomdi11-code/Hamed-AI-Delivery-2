@@ -308,11 +308,12 @@ private fun HamedDriverApp() {
                     val point=motion.point.lat to motion.point.lon
                     val heading=motion.bearingDeg.toFloat()
                     if(activeRoute.coordinates.size >= 2) {
-                        // Let MapLibre's native camera animator interpolate between accepted
-                        // GPS targets. Calling moveCamera on every frame bypassed its
-                        // easing and caused visible micro-stutters, especially while turning.
+                        // Use short, speed-adaptive native transitions. The previous 780 ms animation
+                        // was restarted by each ~700 ms GPS fix, so the camera never caught up.
                         if(activeMap!=null && latestFollowMe && fix!=null && fix.time!=lastCameraFixTime) {
                             val current=activeMap.cameraPosition
+                            val turnDelta=abs(shortestHeadingDelta(current.bearing.toFloat(),heading))
+                            val cameraDuration=adaptiveHeadingTransitionMillis(fix.speed,turnDelta)
                             activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                                 CameraPosition.Builder(current)
                                     .target(LatLng(point.first,point.second))
@@ -320,7 +321,7 @@ private fun HamedDriverApp() {
                                     .tilt(if(latestNavigationActive) 52.0 else current.tilt)
                                     .bearing((((heading%360f)+360f)%360f).toDouble())
                                     .build()
-                            ),780)
+                            ),cameraDuration)
                             lastCameraFixTime=fix.time
                         }
                         if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
@@ -346,6 +347,8 @@ private fun HamedDriverApp() {
                     val heading=fix.bearing
                     if(activeMap!=null && latestFollowMe && fix.time!=lastCameraFixTime) {
                         val current=activeMap.cameraPosition
+                        val turnDelta=abs(shortestHeadingDelta(current.bearing.toFloat(),heading))
+                        val cameraDuration=adaptiveHeadingTransitionMillis(fix.speed,turnDelta)
                         activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder(current)
                                 .target(LatLng(point.first,point.second))
@@ -353,7 +356,7 @@ private fun HamedDriverApp() {
                                 .tilt(if(latestNavigationActive) 52.0 else current.tilt)
                                 .bearing((((heading%360f)+360f)%360f).toDouble())
                                 .build()
-                        ),780)
+                        ),cameraDuration)
                         lastCameraFixTime=fix.time
                     }
                     if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
