@@ -290,11 +290,13 @@ private fun HamedDriverApp() {
 
     // One frame-clock owns camera + marker motion. Per-frame coordinates are deliberately
     // kept out of Compose state so the entire screen is not recomposed 60 times per second.
+    val cameraMotionSmoother=remember { CameraMotionSmoother() }
     LaunchedEffect(routeGeneration,DriverLocation.tracking) {
         var lastMarkerFrame=0L
         var lastGeometryFrame=0L
         var lastUiFrame=0L
-        var lastCameraFixTime=Long.MIN_VALUE
+        var cameraMap:MapLibreMap?=null
+        var cameraFrameTime=0L
         while(true) {
             withFrameNanos { frameNanos ->
                 val nowElapsed=SystemClock.elapsedRealtime()
@@ -302,27 +304,19 @@ private fun HamedDriverApp() {
                 val activeRoute=latestRoute
                 val fix=latestGpsFix
                 val activeMap=latestMap
+                var desiredCameraPoint:Pair<Double,Double>?=null
+                var desiredCameraHeading=0f
+                var desiredCameraSpeed=0f
                 if(activeRoute!=null) {
                     val motion=navigationCore.frame(nowElapsed)
                     val distance=motion.distanceAlongM.coerceIn(0.0,activeRoute.distanceMeters)
                     val point=motion.point.lat to motion.point.lon
                     val heading=motion.bearingDeg.toFloat()
                     if(activeRoute.coordinates.size >= 2) {
-                        // Use short, speed-adaptive native transitions. The previous 780 ms animation
-                        // was restarted by each ~700 ms GPS fix, so the camera never caught up.
-                        if(activeMap!=null && latestFollowMe && fix!=null && fix.time!=lastCameraFixTime) {
-                            val current=activeMap.cameraPosition
-                            val turnDelta=abs(shortestHeadingDelta(current.bearing.toFloat(),heading))
-                            val cameraDuration=adaptiveHeadingTransitionMillis(fix.speed,turnDelta)
-                            activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder(current)
-                                    .target(LatLng(point.first,point.second))
-                                    .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
-                                    .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                    .bearing((((heading%360f)+360f)%360f).toDouble())
-                                    .build()
-                            ),cameraDuration)
-                            lastCameraFixTime=fix.time
+                        if(activeMap!=null && latestFollowMe) {
+                            desiredCameraPoint=point
+                            desiredCameraHeading=heading
+                            desiredCameraSpeed=fix?.speed ?: 0f
                         }
                         if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
                             updateUserSourceFrame(activeMap,point.first,point.second,heading)
@@ -345,24 +339,41 @@ private fun HamedDriverApp() {
                     val speed=fix.speed.coerceIn(0f,45f)
                     val point=projectGpsCoordinate(fix.latitude,fix.longitude,fix.bearing,speed*age)
                     val heading=fix.bearing
-                    if(activeMap!=null && latestFollowMe && fix.time!=lastCameraFixTime) {
-                        val current=activeMap.cameraPosition
-                        val turnDelta=abs(shortestHeadingDelta(current.bearing.toFloat(),heading))
-                        val cameraDuration=adaptiveHeadingTransitionMillis(fix.speed,turnDelta)
-                        activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder(current)
-                                .target(LatLng(point.first,point.second))
-                                .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
-                                .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                .bearing((((heading%360f)+360f)%360f).toDouble())
-                                .build()
-                        ),cameraDuration)
-                        lastCameraFixTime=fix.time
+                    if(activeMap!=null && latestFollowMe) {
+                        desiredCameraPoint=point
+                        desiredCameraHeading=heading
+                        desiredCameraSpeed=fix.speed
                     }
                     if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
                         updateUserSourceFrame(activeMap,point.first,point.second,heading)
                         lastMarkerFrame=frameNanos
                     }
+                }
+                // Drive the camera from the display frame clock, not restarted native animations.
+                // This gives translation and rotation one continuous, time-based interpolation.
+                if(activeMap!=null && latestFollowMe && desiredCameraPoint!=null) {
+                    if(cameraMap!==activeMap) {
+                        val initial=activeMap.cameraPosition.target
+                        cameraMotionSmoother.reset(GeoPointV3(initial.latitude,initial.longitude),activeMap.cameraPosition.bearing)
+                        cameraMap=activeMap
+                        cameraFrameTime=nowElapsed
+                    }
+                    val pose=cameraMotionSmoother.update(
+                        GeoPointV3(desiredCameraPoint!!.first,desiredCameraPoint!!.second),
+                        desiredCameraHeading.toDouble(),
+                        nowElapsed,
+                        desiredCameraSpeed.toDouble()
+                    )
+                    val current=activeMap.cameraPosition
+                    activeMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(current)
+                            .target(LatLng(pose.point.lat,pose.point.lon))
+                            .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
+                            .tilt(if(latestNavigationActive) 52.0 else current.tilt)
+                            .bearing(pose.bearingDeg)
+                            .build()
+                    ))
+                    cameraFrameTime=nowElapsed
                 }
             }
         }
