@@ -420,3 +420,23 @@ class DriverCoreTest {
         assertTrue(adaptiveHeadingTransitionMillis(25f,90f)<adaptiveHeadingTransitionMillis(2f,90f))
     }
 }
+
+
+    @Test fun cameraFrameSmootherMovesContinuouslyTowardGpsTargets() {
+        val smoother=CameraMotionSmoother()
+        smoother.reset(GeoPointV3(24.0,46.0),350.0)
+        val first=smoother.update(GeoPointV3(24.001,46.001),10.0,1_000L,12.0)
+        assertEquals(24.0,first.point.lat,0.0000001)
+        val next=smoother.update(GeoPointV3(24.001,46.001),10.0,1_016L,12.0)
+        assertTrue(next.point.lat>first.point.lat)
+        assertTrue(next.point.lat<24.001)
+        assertTrue(next.bearingDeg>350.0 || next.bearingDeg<10.0)
+    }
+
+    @Test fun cameraFrameSmootherDoesNotSpinTheLongWayAcrossNorth() {
+        val smoother=CameraMotionSmoother()
+        smoother.reset(GeoPointV3(24.0,46.0),350.0)
+        smoother.update(GeoPointV3(24.0,46.0),10.0,2_000L,8.0)
+        val next=smoother.update(GeoPointV3(24.0,46.0),10.0,2_016L,8.0)
+        assertTrue(next.bearingDeg>350.0 || next.bearingDeg<10.0)
+    }
