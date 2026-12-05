@@ -25,6 +25,51 @@ data class NavigationFrameV3(
 )
 data class MatchV3(val point: GeoPointV3, val segmentIndex: Int, val fraction: Double, val lateralM: Double, val distanceAlongM: Double, val roadBearingDeg: Double, val score: Double)
 
+data class SmoothedCameraPoseV3(val point:GeoPointV3,val bearingDeg:Double)
+
+/**
+ * Frame-clock camera interpolation. Native animateCamera calls restarted on each GPS
+ * update caused visible judder; this keeps a single continuous pose and eases toward
+ * each fresh target without changing route matching or arrow guidance.
+ */
+class CameraMotionSmoother {
+    private var point:GeoPointV3?=null
+    private var bearing=0.0
+    private var lastFrameMs=0L
+
+    fun reset(point:GeoPointV3,bearingDeg:Double) {
+        this.point=point
+        this.bearing=((bearingDeg%360.0)+360.0)%360.0
+        lastFrameMs=0L
+    }
+
+    fun update(target:GeoPointV3,targetBearingDeg:Double,nowMs:Long,speedMps:Double):SmoothedCameraPoseV3 {
+        val current=point
+        if(current==null) {
+            reset(target,targetBearingDeg)
+            return SmoothedCameraPoseV3(target,bearing)
+        }
+        if(lastFrameMs==0L) {
+            lastFrameMs=nowMs
+            return SmoothedCameraPoseV3(current,bearing)
+        }
+        val dt=((nowMs-lastFrameMs).coerceIn(0L,80L))/1000.0
+        lastFrameMs=nowMs
+        val positionTau=(0.17-(speedMps.coerceIn(0.0,45.0)/45.0)*0.045).coerceIn(0.125,0.17)
+        val headingTau=(0.12-(speedMps.coerceIn(0.0,45.0)/45.0)*0.035).coerceIn(0.085,0.12)
+        val positionAlpha=1.0-kotlin.math.exp(-dt/positionTau)
+        val headingAlpha=1.0-kotlin.math.exp(-dt/headingTau)
+        val next=GeoPointV3(
+            current.lat+(target.lat-current.lat)*positionAlpha,
+            current.lon+(target.lon-current.lon)*positionAlpha
+        )
+        val headingDelta=((targetBearingDeg-bearing+540.0)%360.0)-180.0
+        bearing=(bearing+headingDelta*headingAlpha+360.0)%360.0
+        point=next
+        return SmoothedCameraPoseV3(next,bearing)
+    }
+}
+
 object NavigationMathV3 {
     private const val EARTH_M = 6_371_000.0
     fun distance(a: GeoPointV3, b: GeoPointV3): Double {
