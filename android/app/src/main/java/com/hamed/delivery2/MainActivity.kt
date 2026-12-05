@@ -353,7 +353,7 @@ private fun HamedDriverApp() {
                 // This gives translation and rotation one continuous, time-based interpolation.
                 if(activeMap!=null && latestFollowMe && desiredCameraPoint!=null) {
                     if(cameraMap!==activeMap) {
-                        val initial=activeMap.cameraPosition.target
+                        val initial=activeMap.cameraPosition.target ?: LatLng(desiredCameraPoint!!.first,desiredCameraPoint!!.second)
                         cameraMotionSmoother.reset(GeoPointV3(initial.latitude,initial.longitude),activeMap.cameraPosition.bearing)
                         cameraMap=activeMap
                         cameraFrameTime=nowElapsed
