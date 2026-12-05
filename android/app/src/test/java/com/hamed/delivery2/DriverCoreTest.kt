@@ -419,8 +419,6 @@ class DriverCoreTest {
         assertTrue(adaptiveHeadingTransitionMillis(0f,90f) in 170..330)
         assertTrue(adaptiveHeadingTransitionMillis(25f,90f)<adaptiveHeadingTransitionMillis(2f,90f))
     }
-}
-
 
     @Test fun cameraFrameSmootherMovesContinuouslyTowardGpsTargets() {
         val smoother=CameraMotionSmoother()
@@ -440,3 +438,4 @@ class DriverCoreTest {
         val next=smoother.update(GeoPointV3(24.0,46.0),10.0,2_016L,8.0)
         assertTrue(next.bearingDeg>350.0 || next.bearingDeg<10.0)
     }
+}
