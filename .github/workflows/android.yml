@@ -1,7 +1,7 @@
 name: Android CI
 on:
   push:
-    branches: [ main, fix/build56-gps-camera-road-stability ]
+    branches: [ main, fix/build56-gps-camera-road-stability, fix/build57-frame-smooth-camera ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
