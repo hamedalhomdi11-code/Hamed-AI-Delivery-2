@@ -202,6 +202,12 @@ private fun HamedDriverApp() {
     val context= LocalContext.current
     val scope= rememberCoroutineScope()
     val prefs= remember { context.getSharedPreferences("driver_core",Context.MODE_PRIVATE) }
+    var bridgeToken by remember { mutableStateOf(prefs.getString("chatgpt_bridge_token", null)) }
+    var bridgePairCode by remember { mutableStateOf("") }
+    var bridgePairBusy by remember { mutableStateOf(false) }
+    var bridgePairError by remember { mutableStateOf<String?>(null) }
+    var bridgeConnected by remember { mutableStateOf(false) }
+    var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
     var mapStyleDarkMode by remember { mutableStateOf<Boolean?>(null) }
@@ -482,6 +488,69 @@ private fun HamedDriverApp() {
         }
     }
 
+
+    val latestBridgeHandler by rememberUpdatedState<(JSONObject) -> Unit>({ message ->
+        val commandId=message.optString("id")
+        val action=message.optString("action")
+        val payload=message.optJSONObject("payload") ?: JSONObject()
+        when(action) {
+            "draw_route", "route_preview" -> {
+                val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
+                val lon=payload.optDouble("longitude",payload.optDouble("lon",Double.NaN))
+                if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 && DriverLocation.current!=null) {
+                    val label=payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination")
+                    val destination=RestaurantCluster("chatgpt-$commandId",lat,lon,emptyList(),0.0,label,0.0,if(arabic) "وجهة خارجية" else "External destination")
+                    routeRequestToken+=1;busy=false;target=destination;targetArrivalAt=0L
+                    externalNavigationActive=true;workActive=false;orderActive=false;followMe=true
+                    requestRoute(destination,force=true)
+                    status=if(arabic) "تم استلام وجهة ChatGPT وحساب المسار" else "ChatGPT destination received; calculating route"
+                    HamedBridgeClient.acknowledge(commandId,true,"Route request accepted")
+                } else {
+                    HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
+                }
+            }
+            "recenter_map" -> {
+                val loc=DriverLocation.current
+                if(loc!=null) {
+                    followMe=true
+                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude,loc.longitude),16.0))
+                    HamedBridgeClient.acknowledge(commandId,true,"Map recentered")
+                } else HamedBridgeClient.acknowledge(commandId,false,"Current location unavailable")
+            }
+            "show_dashboard" -> {
+                showPlaces=true
+                HamedBridgeClient.acknowledge(commandId,true,"Hotspot dashboard opened")
+            }
+            "fuel_estimate" -> HamedBridgeClient.acknowledge(commandId,false,"Fuel economy and fuel price settings are not configured yet")
+            else -> HamedBridgeClient.acknowledge(commandId,false,"Unsupported command")
+        }
+    })
+    DisposableEffect(bridgeToken) {
+        val token=bridgeToken
+        if(!token.isNullOrBlank()) HamedBridgeClient.connect(context,token) { latestBridgeHandler(it) }
+        onDispose { HamedBridgeClient.disconnect() }
+    }
+    LaunchedEffect(bridgeToken) {
+        if(!bridgeToken.isNullOrBlank()) {
+            while(true) {
+                bridgeConnected=HamedBridgeClient.connected
+                val loc=DriverLocation.current
+                HamedBridgeClient.sendState(JSONObject()
+                    .put("app","Hamed AI Delivery 2")
+                    .put("connected",HamedBridgeClient.connected)
+                    .put("latitude",loc?.latitude ?: JSONObject.NULL)
+                    .put("longitude",loc?.longitude ?: JSONObject.NULL)
+                    .put("accuracy_m",loc?.accuracy ?: JSONObject.NULL)
+                    .put("speed_mps",loc?.speed ?: JSONObject.NULL)
+                    .put("tracking",DriverLocation.tracking)
+                    .put("working",workActive)
+                    .put("navigating",externalNavigationActive || orderActive)
+                    .put("destination",target?.let { JSONObject().put("label",it.label).put("latitude",it.latitude).put("longitude",it.longitude) } ?: JSONObject.NULL)
+                    .put("status",status))
+                kotlinx.coroutines.delay(5000L)
+            }
+        }
+    }
     fun downloadOfflineArea() {
         val loc=DriverLocation.current ?: run { error="حدد موقعك قبل حفظ الخريطة"; return }
         val connectivity=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -772,6 +841,33 @@ private fun HamedDriverApp() {
                     themeMode=themeMode,onThemeMode={ val next=when(themeMode) { "auto" -> "dark"; "dark" -> "light"; else -> "auto" };themeMode=next;prefs.edit().putString("theme_mode",next).apply() }
                 )
                 Text("OpenFreeMap · © OpenStreetMap contributors · Overture Maps Foundation · ODbL",color=Soft.copy(alpha=.7f),fontSize=9.sp,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            if(showBridgePair) Dialog(onDismissRequest={ if(!bridgeToken.isNullOrBlank()) showBridgePair=false }) {
+                Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        Text(if(arabic) "ربط ChatGPT بالتطبيق" else "Connect ChatGPT to the app",color=White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                        Text(if(arabic) "أدخل رمز الإقران لمرة واحدة لربط هذا الهاتف بخدمة Hamed AI Delivery 2." else "Enter the one-time pairing code to connect this phone to Hamed AI Delivery 2.",color=Soft,fontSize=12.sp)
+                        OutlinedTextField(value=bridgePairCode,onValueChange={bridgePairCode=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(if(arabic) "رمز الإقران" else "Pairing code")})
+                        if(bridgePairError!=null) Text(bridgePairError!!,color=Color(0xFFFF8A8A),fontSize=11.sp)
+                        Button(onClick={
+                            if(bridgePairCode.isNotBlank() && !bridgePairBusy) {
+                                bridgePairBusy=true;bridgePairError=null
+                                scope.launch {
+                                    try {
+                                        val token=withContext(Dispatchers.IO) { HamedBridgeClient.pair(bridgePairCode) }
+                                        prefs.edit().putString("chatgpt_bridge_token",token).apply()
+                                        bridgeToken=token;showBridgePair=false;bridgePairCode=""
+                                    } catch(e:Exception) {
+                                        bridgePairError=if(arabic) "تعذر الإقران. تحقق من الرمز واتصال الإنترنت." else "Pairing failed. Check the code and internet connection."
+                                    } finally { bridgePairBusy=false }
+                                }
+                            }
+                        },enabled=!bridgePairBusy && bridgePairCode.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
+                            Text(if(bridgePairBusy) (if(arabic) "جارٍ الربط..." else "Pairing...") else (if(arabic) "إقران الهاتف" else "Pair phone"))
+                        }
+                        TextButton(onClick={showBridgePair=false},modifier=Modifier.align(Alignment.End)) { Text(if(arabic) "لاحقاً" else "Later") }
+                    }
+                }
             }
             if(error!=null) Surface(color=Color(0xFF7D243B),shape=RoundedCornerShape(14.dp),modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp)) { Text(error!!,color=White,fontSize=11.sp,modifier=Modifier.padding(12.dp)) }
             AnimatedVisibility(visible=showPlaces,modifier=Modifier.fillMaxSize()) {
