@@ -33,27 +33,28 @@ class LocationTrackingService : Service() {
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
     private val gpsFilter = GpsMotionFilter()
-    private var sensorManager:SensorManager?=null
-    private var rotationSensor:Sensor?=null
-    private val rotationListener=object:SensorEventListener {
-        private val rotationMatrix=FloatArray(9)
-        private val orientation=FloatArray(3)
-        override fun onSensorChanged(event:SensorEvent) {
-            if(event.sensor.type!=Sensor.TYPE_ROTATION_VECTOR) return
-            SensorManager.getRotationMatrixFromVector(rotationMatrix,event.values)
-            SensorManager.getOrientation(rotationMatrix,orientation)
-            val azimuth=((Math.toDegrees(orientation[0].toDouble()).toFloat()%360f)+360f)%360f
-            gpsFilter.setCompassHeading(azimuth,System.currentTimeMillis())
+    private var requestStartedAtMillis = 0L
+    private var sensorManager: SensorManager? = null
+    private var rotationSensor: Sensor? = null
+    private val rotationListener = object : SensorEventListener {
+        private val rotationMatrix = FloatArray(9)
+        private val orientation = FloatArray(3)
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR) return
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientation)
+            val azimuth = ((Math.toDegrees(orientation[0].toDouble()).toFloat() % 360f) + 360f) % 360f
+            gpsFilter.setCompassHeading(azimuth, System.currentTimeMillis())
         }
-        override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) {}
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        sensorManager=getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        rotationSensor=sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        rotationSensor?.let { sensorManager?.registerListener(rotationListener,it,SensorManager.SENSOR_DELAY_GAME) }
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        rotationSensor?.let { sensorManager?.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_GAME) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -70,7 +71,7 @@ class LocationTrackingService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("Hamed AI Delivery")
-            .setContentText("تتبع موقع المندوب يعمل")
+            .setContentText("جارٍ الحصول على تثبيت GPS حديث ودقيق...")
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -90,17 +91,41 @@ class LocationTrackingService : Service() {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) { stopSelf(); return }
+
         val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        // Precise permission means use GNSS/GPS. Network location is only a fallback
+        // when the app has approximate-only permission.
         val provider = when {
             fine && manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            !fine && coarse && manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
             else -> null
         }
-        if (provider == null) { stopSelf(); return }
+        if (provider == null) {
+            getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
+                .edit().putBoolean("tracking_active", false).putString("location_error", "GPS_PROVIDER_DISABLED").apply()
+            stopSelf()
+            return
+        }
+
+        // Never seed the live marker with a cached/last-known position.
+        locationManager?.let { oldManager -> listener?.let { oldListener -> oldManager.removeUpdates(oldListener) } }
+        val prefs = getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
+        prefs.edit().remove("lat").remove("lon").remove("time").remove("accuracy")
+            .remove("speed").remove("bearing").putBoolean("has_bearing", false)
+            .putBoolean("tracking_active", true).remove("location_error").apply()
+
+        requestStartedAtMillis = System.currentTimeMillis()
         val callback = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                val filtered = gpsFilter.update(location.latitude,location.longitude,if(location.hasAccuracy()) location.accuracy else 50f,location.time,if(location.hasBearing()) location.bearing else null,if(location.hasSpeed()) location.speed else null) ?: return
-                val prefs = getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
+                // Ignore cached/historical callbacks delivered before this tracking session began.
+                if (location.time < requestStartedAtMillis) return
+                if (location.isFromMockProvider) return
+                val rawAccuracy = if (location.hasAccuracy()) location.accuracy else 999f
+                val filtered = gpsFilter.update(
+                    location.latitude, location.longitude, rawAccuracy, location.time,
+                    if (location.hasBearing()) location.bearing else null,
+                    if (location.hasSpeed()) location.speed else null
+                ) ?: return
                 prefs.edit()
                     .putString("lat", filtered.latitude.toString())
                     .putString("lon", filtered.longitude.toString())
@@ -118,20 +143,23 @@ class LocationTrackingService : Service() {
                     .putExtra("speed", filtered.speed)
                     .putExtra("time", filtered.timeMillis)
                     .putExtra("bearing", filtered.bearing)
-                    .putExtra("speed", filtered.speed)
                     .putExtra("has_bearing", true))
             }
-            override fun onProviderDisabled(provider: String) {}
-            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {
+                prefs.edit().putString("location_error", "GPS_PROVIDER_DISABLED").apply()
+            }
+            override fun onProviderEnabled(provider: String) {
+                prefs.edit().remove("location_error").apply()
+            }
             @Deprecated("Deprecated in Android")
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         }
         try {
-            manager.requestLocationUpdates(provider, 700L, 0.5f, callback, Looper.getMainLooper())
+            manager.requestLocationUpdates(provider, 1000L, 0f, callback, Looper.getMainLooper())
             locationManager = manager
             listener = callback
-            manager.getLastKnownLocation(provider)?.let { callback.onLocationChanged(it) }
         } catch (_: SecurityException) {
+            prefs.edit().putBoolean("tracking_active", false).putString("location_error", "LOCATION_PERMISSION_DENIED").apply()
             stopSelf()
         }
     }
