@@ -168,16 +168,13 @@ private object DriverLocation {
 
     fun restore(context:Context) {
         val prefs=context.getSharedPreferences("driver_core_location",Context.MODE_PRIVATE)
-        tracking=prefs.getBoolean("tracking_active",false)
-        val lat=prefs.getString("lat",null)?.toDoubleOrNull()
-        val lon=prefs.getString("lon",null)?.toDoubleOrNull()
-        if(lat!=null && lon!=null) current=Location("hamed-service").apply {
-            latitude=lat;longitude=lon;accuracy=prefs.getFloat("accuracy",50f)
-            time=prefs.getLong("time",System.currentTimeMillis()); if(prefs.getBoolean("has_bearing",false)) bearing=prefs.getFloat("bearing",0f); speed=prefs.getFloat("speed",0f)
-        }
-        val wasTracking=tracking
+        val wasTracking=prefs.getBoolean("tracking_active",false)
+        // A position saved by a previous process is not a live GPS fix.
+        current=null
         tracking=false
-        message=if(wasTracking) "إعادة تشغيل خدمة تتبع الموقع..." else "اضغط تحديد موقعي لبدء التتبع"
+        prefs.edit().remove("lat").remove("lon").remove("time").remove("accuracy")
+            .remove("speed").remove("bearing").putBoolean("has_bearing",false).apply()
+        message=if(wasTracking) "إعادة تشغيل GPS للحصول على موقعك اللحظي..." else "اضغط تحديد موقعي لبدء التتبع"
         if(wasTracking) start(context)
     }
 
