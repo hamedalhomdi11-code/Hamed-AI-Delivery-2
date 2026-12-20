@@ -16,7 +16,7 @@ import java.net.URLDecoder
 
 data class FoodPlace(val id:String,val name:String,val latitude:Double,val longitude:Double,val kind:String,val cuisine:String="",val openingHours:String="",val deliveryCapable:Boolean=false,val takeawayCapable:Boolean=false,val priorityTier:Int=3,val brandId:String="")
 data class RiyadhNeighborhood(val id:String,val name:String,val latitude:Double,val longitude:Double,val kind:String)
-data class RestaurantCluster(val id:String,val latitude:Double,val longitude:Double,val places:List<FoodPlace>,val score:Double,val neighborhood:String="",val radiusMeters:Double=0.0,val clusterName:String="") {
+data class RestaurantCluster(val id:String,val latitude:Double,val longitude:Double,val places:List<FoodPlace>,val score:Double,val neighborhood:String="",val radiusMeters:Double=0.0,val clusterName:String="",val estimatedDriveMinutes:Double=0.0,val rankingEvidence:String="") {
     val count:Int get()=places.size
     val label:String get()=clusterName.ifBlank { neighborhood.ifBlank { places.firstOrNull()?.name?.let { "$it + ${count-1}" } ?: "تجمع مطاعم" } }
 }
@@ -37,6 +37,7 @@ object DriverDatabase {
     @Volatile private var stats=RiyadhDatabaseStats(0,0,0,0,0,0)
 
     @Synchronized fun init(context:Context) {
+        ClusterLearningStore.initialize(context)
         if(master!=null) return
         val assetSha=context.assets.open(HASH_ASSET).bufferedReader().use { it.readText().trim().substringBefore(" ").lowercase() }
         require(assetSha.matches(Regex("[0-9a-f]{64}"))) { "بصمة قاعدة الرياض غير صالحة" }
@@ -88,8 +89,15 @@ object DriverDatabase {
     fun restaurantClusters(originLat:Double,originLon:Double,excluded:Set<String>):List<RestaurantCluster> {
         return cachedClusters.asSequence().filter { it.id !in excluded }.map { cluster ->
             val distance=ClusterEngine.distance(originLat,originLon,cluster.latitude,cluster.longitude)
-            val score=CourierRules.priorityHotspotScore(cluster.places,cluster.radiusMeters,distance)
-            cluster.copy(score=score)
+            val estimatedDriveMinutes=CourierRules.estimateUrbanDriveMinutes(distance)
+            val opportunity=CourierRules.priorityHotspotPotentialScore(cluster.places,cluster.radiusMeters)
+            // Distance-derived urban ETA is explicitly an estimate, not live traffic or a routed ETA.
+            val timeAdjustedScore=opportunity/(1.0+estimatedDriveMinutes/18.0)
+            val learningAdjustment=ClusterLearningStore.adjustment(cluster.id)
+            val tier1=cluster.places.count { it.priorityTier==1 }
+            val tier2=cluster.places.count { it.priorityTier==2 }
+            cluster.copy(score=timeAdjustedScore*learningAdjustment,estimatedDriveMinutes=estimatedDriveMinutes,
+                rankingEvidence="mapped_places=${cluster.count}; tier1=${tier1}; tier2=${tier2}; straight_distance_m=${distance.toInt()}; estimated_drive_min=${estimatedDriveMinutes.toInt()}; learning_factor=${"%.3f".format(java.util.Locale.US,learningAdjustment)}; no_live_demand")
         }.sortedByDescending { it.score }.toList()
     }
     private fun loadRestaurantClusters(db:SQLiteDatabase):List<RestaurantCluster> {
@@ -218,6 +226,9 @@ class GpsMotionFilter {
     private var lastRawLon=0.0
     private var compassBearing:Float?=null
     private var compassTimestamp=0L
+    private var lastRejectionReason="not_evaluated"
+
+    @Synchronized fun lastRejectionReason():String = lastRejectionReason
 
     /** Feed Android's rotation-vector heading; stale readings are ignored automatically. */
     @Synchronized fun setCompassHeading(heading:Float,timeMillis:Long) {
@@ -225,8 +236,19 @@ class GpsMotionFilter {
     }
 
     @Synchronized fun update(rawLatitude:Double,rawLongitude:Double,accuracy:Float,timeMillis:Long,rawBearing:Float?=null,rawSpeed:Float?=null):FilteredGpsFix? {
-        if(!rawLatitude.isFinite() || !rawLongitude.isFinite() || rawLatitude !in -90.0..90.0 || rawLongitude !in -180.0..180.0) return null
-        if(accuracy>100f) return if(initialized) snapshot(accuracy,timeMillis) else null
+        if(!rawLatitude.isFinite() || !rawLongitude.isFinite() || rawLatitude !in -90.0..90.0 || rawLongitude !in -180.0..180.0) {
+            lastRejectionReason="invalid_coordinates"; return null
+        }
+        if(!accuracy.isFinite() || accuracy<=0f) {
+            lastRejectionReason="invalid_accuracy"; return null
+        }
+        if(accuracy>45f) {
+            lastRejectionReason="accuracy_over_limit"; return null
+        }
+        if(initialized && timeMillis<=lastTime) {
+            lastRejectionReason="non_increasing_fix_time"; return null
+        }
+        lastRejectionReason="accepted"
         if(!initialized) {
             initialized=true;latitude=rawLatitude;longitude=rawLongitude
             bearing=rawBearing ?: 0f
@@ -236,27 +258,42 @@ class GpsMotionFilter {
         }
         val dt=((timeMillis-lastTime).coerceAtLeast(1L))/1000.0
         val measured=ClusterEngine.distance(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
-        val plausible=(maxOf(35.0,(speed.coerceAtLeast(2f)*dt*2.8)+accuracy*1.8)).coerceAtMost(180.0)
-        if(dt<4.0 && measured>plausible) return snapshot(accuracy,timeMillis)
+        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>=0f }
+        val expectedSpeed=maxOf(speed,reportedSpeed ?: 0f).coerceIn(0f,45f).toDouble()
+        val uncertainty=accuracy.coerceIn(3f,35f).toDouble()
+        // Reject physically implausible fixes at every interval, not only sub-4s
+        // intervals. Never publish a stale coordinate with a fresh timestamp.
+        val plausibleDistance=maxOf(22.0,(expectedSpeed+12.0)*dt+uncertainty*1.5+8.0)
+        if(measured>plausibleDistance) {
+            lastRejectionReason="implausible_motion_jump"; return null
+        }
 
-        // GPS fixes often wander several metres sideways even on a straight road.
-        // Predict from the filtered motion first, then only apply a measured correction
-        // when it is larger than the accuracy-dependent noise band.
+        // Predict from the current motion state, then correct only beyond the
+        // accuracy-dependent noise band. A reported stop freezes GPS wander.
         val elapsed=dt.coerceIn(0.05,2.0)
         val displacementSpeed=(measured/elapsed).coerceIn(0.0,45.0).toFloat()
-        val reportedSpeed=rawSpeed?.takeIf { it.isFinite() && it>0.6f }
-        val derivedSpeed=(reportedSpeed ?: displacementSpeed).coerceIn(0f,45f)
-        val gpsCourse=if(rawBearing!=null && derivedSpeed>1.2f) rawBearing else bearingBetweenGps(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
-        val freshCompass=compassBearing?.takeIf { timeMillis>=compassTimestamp && timeMillis-compassTimestamp<=2500L }
-        val usingCompass=freshCompass!=null && derivedSpeed<2.8f
-        val measuredBearing=if(usingCompass) freshCompass!! else gpsCourse
-        val predicted=if(elapsed<=2.0 && speed>0.65f) projectGps(latitude,longitude,bearing,speed*elapsed) else latitude to longitude
-        val residual=ClusterEngine.distance(predicted.first,predicted.second,rawLatitude,rawLongitude)
         val accuracyBand=accuracy.coerceIn(4f,35f).toDouble()
         val noiseDeadband=(accuracyBand*0.38).coerceIn(1.8,9.0)
+        val reportedStop=reportedSpeed!=null && reportedSpeed<0.8f
+        val derivedSpeed=when {
+            reportedStop -> 0f
+            reportedSpeed!=null -> reportedSpeed
+            else -> displacementSpeed
+        }.coerceIn(0f,45f)
+        val gpsCourse=if(rawBearing!=null && rawBearing.isFinite() && derivedSpeed>2.8f) rawBearing else bearingBetweenGps(lastRawLat,lastRawLon,rawLatitude,rawLongitude)
+        val freshCompass=compassBearing?.takeIf { timeMillis>=compassTimestamp && timeMillis-compassTimestamp<=2500L }
+        val usingCompass=freshCompass!=null && derivedSpeed<2.8f
+        val measuredBearing=when {
+            usingCompass -> freshCompass
+            rawBearing!=null && rawBearing.isFinite() && derivedSpeed>=2.8f -> rawBearing
+            derivedSpeed>=3.5f -> gpsCourse
+            else -> null
+        }
+        val predicted=if(!reportedStop && elapsed<=2.0 && speed>0.65f) projectGps(latitude,longitude,bearing,speed*elapsed) else latitude to longitude
+        val residual=ClusterEngine.distance(predicted.first,predicted.second,rawLatitude,rawLongitude)
         val weight=(0.30-(accuracyBand-4.0)*0.0055).coerceIn(0.13,0.30)
-        if(derivedSpeed<0.8f && residual<=noiseDeadband*1.6) {
-            // Hold position while stationary; GPS drift must not make the arrow vibrate.
+        if(derivedSpeed<0.8f) {
+            // At rest, ignore sub-accuracy coordinate drift completely.
             latitude=predicted.first
             longitude=predicted.second
         } else if(residual>noiseDeadband) {
@@ -267,10 +304,12 @@ class GpsMotionFilter {
             latitude=predicted.first
             longitude=predicted.second
         }
-        val headingDelta=shortestHeadingDelta(bearing,measuredBearing)
-        val headingWeight=if(usingCompass) 0.20f else if(derivedSpeed>2f) 0.16f else 0.08f
-        bearing=(bearing+headingDelta*headingWeight+360f)%360f
-        speed=(speed*0.72f+derivedSpeed*0.28f).coerceIn(0f,45f)
+        if(measuredBearing!=null) {
+            val headingDelta=shortestHeadingDelta(bearing,measuredBearing)
+            val headingWeight=if(usingCompass) 0.20f else if(derivedSpeed>2f) 0.22f else 0.08f
+            bearing=(bearing+headingDelta*headingWeight+360f)%360f
+        }
+        speed=if(derivedSpeed<0.8f) 0f else (speed*0.62f+derivedSpeed*0.38f).coerceIn(0f,45f)
         lastRawLat=rawLatitude;lastRawLon=rawLongitude;lastTime=timeMillis
         return snapshot(accuracy,timeMillis)
     }
@@ -326,7 +365,7 @@ object CourierRules {
      * Tier 1/2 brands can outweigh a nearer cluster of unclassified venues, while distance,
      * compactness and cluster size remain in the base score.
      */
-    fun priorityHotspotScore(places:List<FoodPlace>,radiusMeters:Double,distanceMeters:Double):Double {
+    fun priorityHotspotPotentialScore(places:List<FoodPlace>,radiusMeters:Double):Double {
         if(places.isEmpty()) return 0.0
         val tier1=places.count { it.priorityTier==1 }
         val tier2=places.count { it.priorityTier==2 }
@@ -335,8 +374,19 @@ object CourierRules {
             .map { it.brandId }.distinct().size
         val distinctBonus=(knownBrands-1).coerceAtLeast(0)*0.35
         val multiplier=1.0+tier1*2.5+tier2*1.25+tier3*0.10+distinctBonus
-        return hotspotScore(places.size,radiusMeters,distanceMeters)*multiplier
+        val density=ln(places.size.toDouble()+1.0)
+        val compactness=1.0/(1.0+(radiusMeters/300.0).coerceAtLeast(0.0))
+        return density*compactness*multiplier*1000.0
     }
+
+    fun estimateUrbanDriveMinutes(straightDistanceMeters:Double):Double {
+        if(!straightDistanceMeters.isFinite() || straightDistanceMeters<0.0) return Double.MAX_VALUE
+        val estimatedRoadDistance=straightDistanceMeters*1.28
+        return estimatedRoadDistance/(22_000.0/60.0)
+    }
+
+    fun priorityHotspotScore(places:List<FoodPlace>,radiusMeters:Double,distanceMeters:Double):Double =
+        priorityHotspotPotentialScore(places,radiusMeters)/(1.0+estimateUrbanDriveMinutes(distanceMeters)/18.0)
 }
 
 object ClusterEngine {
@@ -694,9 +744,11 @@ fun adaptiveRouteBearing(
 /** Short, speed-aware camera response; large turns get more damping, never a snap. */
 fun adaptiveHeadingTransitionMillis(speedMetersPerSecond:Float,angleDeltaDegrees:Float):Int {
     val speed=speedMetersPerSecond.coerceIn(0f,45f)
-    val base=460f-speed*4.0f
-    val turnDamping=(angleDeltaDegrees.coerceIn(0f,180f)*0.85f)
-    return (base+turnDamping).toInt().coerceIn(280,650)
+    // Complete camera turns comfortably inside the ~700 ms GPS update interval.
+    // Higher speed gets a more immediate response; large turns retain a little damping.
+    val base=300f-speed*3.0f
+    val turnDamping=angleDeltaDegrees.coerceIn(0f,180f)*0.18f
+    return (base+turnDamping).toInt().coerceIn(170,330)
 }
 
 fun remainingRouteMeters(route:RoutePlan,progressMeters:Double):Double =
