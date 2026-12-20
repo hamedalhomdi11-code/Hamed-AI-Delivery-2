@@ -768,6 +768,38 @@ private fun HamedDriverApp() {
                     .put("time_zone",java.time.ZoneId.systemDefault().id)
                     .put("source","android_device_clock").put("clock_sync_status","unknown"))
             }
+            "start_wait_timer" -> {
+                val selected=target
+                when {
+                    !workActive || autoMode.not() || externalNavigationActive || selected==null -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","unsupported").put("reason","Start work mode and select an active hotspot first"))
+                    }
+                    orderActive -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","unsupported").put("reason","A delivery order is active"))
+                    }
+                    targetArrivalAt>0L -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","already_running").put("remaining_seconds",dwellSecondsLeft)
+                            .put("target",selected.label))
+                    }
+                    else -> {
+                        targetArrivalAt=System.currentTimeMillis()
+                        dwellSecondsLeft=300
+                        status=if(arabic) "بدأ عداد الانتظار عن بُعد: خمس دقائق" else "Remote five-minute wait timer started"
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","started").put("duration_seconds",300)
+                            .put("target",selected.label).put("expires_at",java.time.Instant.ofEpochMilli(targetArrivalAt+CourierRules.WAIT_WITHOUT_ORDER_MS).toString()))
+                    }
+                }
+            }
+            "stop_wait_timer" -> {
+                targetArrivalAt=0L
+                dwellSecondsLeft=300
+                status=if(arabic) "تم إيقاف عداد الانتظار" else "Wait timer stopped"
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","stopped"))
+            }
             "get_device_diagnostics" -> {
                 val connectivity=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                 val caps=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
