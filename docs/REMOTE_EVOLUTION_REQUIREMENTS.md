@@ -609,3 +609,14 @@ Phase-2 source changes and the cited Android CI run are confirmed. The screensho
 - **Required fix:** establish an authorized release-signing method without committing keystore material or passwords; add a release build and verification workflow that fails closed when signing inputs are absent; verify package ID, version, signing certificate fingerprint, APK signature, and embedded Riyadh DB; upload only the final APK artifact.
 - **Acceptance test:** CI produces the release APK from the reviewed candidate, verifies its signature and database, and publishes the APK artifact. No debug APK may be presented as final.
 - **Status:** gap documented; no release-signed APK produced or delivered.
+
+
+### Signed release build preparation — 2026-12-20
+
+- Android phase 2 PR #11 was reviewed for changed-file scope, source patches, CI, and mergeability, then merged into `main`. The older phase-1 draft PR #10 was closed as superseded to avoid duplicate merge paths.
+- Gateway phase 2 PR #4 was reviewed for config/capability schema changes and tests, then merged into the Render service's configured deployment branch. Render deployment `dep-dck1hh0m7kps73a7uskg` reached `live` for commit `eed3f57d3d8dcbd45c45055be4ce2c9346e27851`.
+- Android application version is advanced to `versionCode 60`, `versionName 2.0.0`.
+- Added `.github/workflows/signed-release.yml`, a manual release pipeline that restores a signing keystore only from GitHub Actions secrets, builds release APKs, checks package/version/signature and the embedded Riyadh DB, then uploads only the signed APKs and checksums.
+- Added the Gradle release signing configuration. The release workflow intentionally fails closed if any of these four repository Actions secrets are absent: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Secret values must never be committed to source control.
+- The Android CI run for the merged source and the new release configuration is still being verified. The manual signed-release workflow has not yet been run; no signed release APK has been produced.
+- A persistent app-signing key is an app identity asset: it must be retained securely for all future updates. Do not generate a disposable key per build or substitute the debug key. If no existing release keystore is available, obtain the user's explicit choice to create a new long-lived signing identity and securely preserve it before release signing.
