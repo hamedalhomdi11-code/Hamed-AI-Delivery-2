@@ -29,7 +29,7 @@ object GpsBlackBox {
     private const val KEY_ALIAS = "hamed_gps_blackbox_v1"
     private const val PREFS = "gps_blackbox"
     private const val FILE_NAME = "gps_flight_recorder.enc"
-    private const val DEFAULT_MAX_BYTES = 1_572_864L
+    private const val DEFAULT_MAX_BYTES = 2_097_152L
     private const val MIN_MAX_BYTES = 262_144L
     private const val MAX_MAX_BYTES = 8_388_608L
     private const val IV_BYTES = 12
