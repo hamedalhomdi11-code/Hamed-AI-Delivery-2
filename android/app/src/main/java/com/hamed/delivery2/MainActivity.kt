@@ -326,6 +326,39 @@ private fun HamedDriverApp() {
     val animatedRouteDistance=routeUiDistance
     val predictedDisplayDistance=routeUiDistance.toDouble()
 
+    fun runRemoteWorkflow(action:String) {
+        when(action) {
+            "fit_route" -> {
+                val activeMap=map
+                val activeRoute=route
+                if(activeMap==null || activeRoute==null || activeRoute.coordinates.size<2) {
+                    status=if(arabic) "لا يوجد مسار نشط لعرضه" else "No active route to fit"
+                } else {
+                    val current=DriverLocation.current?.let { it.latitude to it.longitude }
+                    val extent=RouteOverviewBoundsCalculator.calculate(activeRoute.coordinates,current)
+                    if(extent==null) status=if(arabic) "تعذر حساب حدود المسار" else "Could not calculate route bounds"
+                    else {
+                        followMe=false
+                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                            .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
+                        activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                        status=if(arabic) "تم عرض المسار كاملاً" else "Full route overview shown"
+                    }
+                }
+            }
+            "recenter_map" -> {
+                val fix=DriverLocation.current
+                if(fix==null) status=if(arabic) "الموقع الحالي غير متاح" else "Current location unavailable"
+                else {
+                    followMe=true
+                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                    status=if(arabic) "تمت استعادة متابعة الموقع" else "Map following resumed"
+                }
+            }
+            "show_dashboard" -> showPlaces=true
+        }
+    }
+
     // One frame-clock owns camera + marker motion. Per-frame coordinates are deliberately
     // kept out of Compose state so the entire screen is not recomposed 60 times per second.
     val cameraMotionSmoother=remember { CameraMotionSmoother() }
@@ -1014,6 +1047,20 @@ private fun HamedDriverApp() {
                             blackBoxRetentionMb=it.toInt().coerceIn(1,8)
                             GpsBlackBox.setRetentionMegabytes(context,blackBoxRetentionMb)
                         },valueRange=1f..8f,steps=6)
+                        val remoteWorkflows=RemoteConfigClient.workflows(remoteConfig)
+                        if(remoteWorkflows.isNotEmpty()) {
+                            Text(if(arabic) "إجراءات قابلة للتحديث عن بُعد" else "Remote-configured actions",color=Cyan,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                            remoteWorkflows.chunked(2).forEach { group ->
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                    group.forEach { workflow ->
+                                        OutlinedButton(onClick={runRemoteWorkflow(workflow.action)},modifier=Modifier.weight(1f)) {
+                                            Text(if(arabic) workflow.labelAr else workflow.labelEn,fontSize=10.sp)
+                                        }
+                                    }
+                                    if(group.size==1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
                         Text(
                             (if(arabic) "أحداث تعذر حفظها: " else "Events not recorded: ")+GpsBlackBox.droppedEventCount(),
                             color=if(GpsBlackBox.droppedEventCount()>0) Color(0xFFFFC36B) else Soft,fontSize=9.sp
