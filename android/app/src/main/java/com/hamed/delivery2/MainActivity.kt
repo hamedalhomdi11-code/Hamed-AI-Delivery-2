@@ -294,6 +294,8 @@ private fun HamedDriverApp() {
     // One frame-clock owns camera + marker motion. Per-frame coordinates are deliberately
     // kept out of Compose state so the entire screen is not recomposed 60 times per second.
     val cameraMotionSmoother=remember { CameraMotionSmoother() }
+    var lastBlackBoxCameraAt by remember { mutableLongStateOf(0L) }
+    var lastBlackBoxHealthAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(routeGeneration,DriverLocation.tracking) {
         var lastMarkerFrame=0L
         var lastGeometryFrame=0L
@@ -377,6 +379,20 @@ private fun HamedDriverApp() {
                             .build()
                     ))
                     cameraFrameTime=nowElapsed
+                    if(nowWall-lastBlackBoxCameraAt>=1000L) {
+                        GpsBlackBox.recordNavigationEvent(context, "camera_pose", JSONObject()
+                            .put("latitude", pose.point.lat).put("longitude", pose.point.lon)
+                            .put("bearing_deg", pose.bearingDeg).put("zoom", current.zoom)
+                            .put("tilt", current.tilt).put("follow_mode", latestFollowMe))
+                        lastBlackBoxCameraAt=nowWall
+                    }
+                }
+                if(nowWall-lastBlackBoxHealthAt>=60_000L) {
+                    GpsBlackBox.recordNavigationEvent(context, "app_health", JSONObject()
+                        .put("event", "runtime_heartbeat").put("tracking", DriverLocation.tracking)
+                        .put("navigating", latestNavigationActive).put("bridge_connected", HamedBridgeClient.connected)
+                        .put("diagnostics_paused", GpsBlackBox.isPaused(context)))
+                    lastBlackBoxHealthAt=nowWall
                 }
             }
         }
@@ -474,6 +490,18 @@ private fun HamedDriverApp() {
                 if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
                     val currentFix=DriverLocation.current ?: loc
                     val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                    GpsBlackBox.recordNavigationEvent(context, "route_changed", JSONObject()
+                        .put("provider", bundle.roadRoute.provider).put("distance_m", bundle.roadRoute.distanceM)
+                        .put("duration_s", bundle.roadRoute.durationS)
+                        .put("point_count", bundle.roadRoute.points.size)
+                        .put("destination_lat", destination.latitude).put("destination_lon", destination.longitude)
+                        .put("route", JSONArray().also { arr ->
+                            val pts=bundle.roadRoute.points
+                            val stride=maxOf(1,pts.size/400)
+                            pts.forEachIndexed { index, point ->
+                                if(index%stride==0 || index==pts.lastIndex) arr.put(JSONArray().put(point.lat).put(point.lon))
+                            }
+                        }))
                     navigationFrame=initialFrame
                     val initialMatch=routeProgressAtDistance(bundle.displayPlan.coordinates,initialFrame.distanceAlongM)
                         .copy(deviationMeters=initialFrame.lateralErrorM,timeMillis=System.currentTimeMillis())
@@ -501,6 +529,8 @@ private fun HamedDriverApp() {
         val commandId=message.optString("id")
         val action=message.optString("action")
         val payload=message.optJSONObject("payload") ?: JSONObject()
+        GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
+            .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
             "draw_route", "route_preview" -> {
                 val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
@@ -533,6 +563,9 @@ private fun HamedDriverApp() {
                             .build()
                         // Camera-only overview: route, destination, GPS position and navigation core remain untouched.
                         followMe=false
+                        GpsBlackBox.recordNavigationEvent(context, "camera_overview", JSONObject()
+                            .put("action", "fit_route").put("follow_mode", false)
+                            .put("route_point_count", activeRoute.coordinates.size))
                         activeMap.animateCamera(
                             org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240)
                         )
