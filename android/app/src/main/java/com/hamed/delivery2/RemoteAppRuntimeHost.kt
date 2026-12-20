@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +41,11 @@ fun RemoteAppRuntimeHost(
     onCapability: (String, JSONObject) -> Boolean,
     mapContent: @Composable () -> Unit,
     hotspotContent: @Composable () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isStaged: Boolean = false,
+    canRollback: Boolean = false,
+    onActivate: () -> Unit = {},
+    onRollback: () -> Unit = {}
 ) {
     var currentScreen by remember(packageData.version, packageData.sourceDigest) {
         mutableStateOf(packageData.startScreen)
@@ -54,7 +59,15 @@ fun RemoteAppRuntimeHost(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(currentScreen, style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(currentScreen, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (isStaged) Button(onClick = onActivate) { Text("تفعيل") }
+                if (!isStaged && canRollback) OutlinedButton(onClick = onRollback) { Text("استرجاع") }
+                OutlinedButton(onClick = onClose) { Text("إغلاق") }
+            }
             screen?.children?.forEach { node ->
                 RemoteRuntimeNode(
                     node = node,
