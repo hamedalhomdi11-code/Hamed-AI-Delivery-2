@@ -340,6 +340,22 @@ class DriverCoreTest {
         assertTrue(b==null)
     }
 
+
+    @Test fun gpsMotionFilterReportsExactReasonsForRejectedFixes() {
+        val filter=GpsMotionFilter()
+        assertTrue(filter.update(24.7136,46.6753,5f,1_000L,90f,8f)!=null)
+        assertEquals("accepted",filter.lastRejectionReason())
+
+        assertTrue(filter.update(24.7136,46.6753,50f,1_700L,90f,8f)==null)
+        assertEquals("accuracy_over_limit",filter.lastRejectionReason())
+
+        assertTrue(filter.update(24.7136,46.6753,5f,1_000L,90f,8f)==null)
+        assertEquals("non_increasing_fix_time",filter.lastRejectionReason())
+
+        assertTrue(filter.update(Double.NaN,46.6753,5f,1_800L,90f,8f)==null)
+        assertEquals("invalid_coordinates",filter.lastRejectionReason())
+    }
+
     @Test fun predictionConnectorAndManeuverWindowAreBounded() {
         assertEquals(102.0,predictedRouteDisplayDistance(100.0,8f),0.001)
         assertEquals(122.5,predictedRouteDisplayDistance(100.0,45f,2.0),0.001)
