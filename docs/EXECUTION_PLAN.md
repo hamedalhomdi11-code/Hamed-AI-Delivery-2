@@ -139,3 +139,31 @@ The Build 57 candidate contains Navigation Core V3 and frame-clock camera smooth
 - Diagnostic collection must be bounded, encrypted, privacy-filtered and non-blocking.
 - Core navigation must continue safely when AI, Render, network or diagnostics are unavailable.
 - Test on a real device while stationary/safely parked; do not interact with the phone while driving.
+
+
+## 8. Implementation status — 2026-12-20
+
+This section distinguishes code present on the integration branch from verified release behavior.
+
+| Workstream | Current implementation state | Remaining gate |
+|---|---|---|
+| Build 57 + ChatGPT bridge | Bridge pairing, WebSocket, heartbeat and app command handler restored; `fit_route` added as camera-only overview. | Merge conflict reconciliation, CI on final integrated head, device/Render command round-trip. |
+| GPS Black Box | AES-GCM AndroidKeyStore encryption, bounded local file, schema version, monotonic sequence/time, raw fixes, precise filter decisions, filtered fixes, read/decrypt API, pause/reset UI. | Device test for key persistence, retention under sustained logging, storage failure behavior and export policy. |
+| Diagnostic events | Route changes with sampled geometry, navigation matches, bridge command names, camera poses, provider/runtime health. | Add missing event correlation and verify replay completeness on real sessions. |
+| Map session replay | MapLibre replay line and cursor with a timeline scrubber using recorded matched positions. | Validate long sessions, gaps, app restarts and route changes; add synchronized raw-vs-filtered comparison. |
+| GPS anomaly detection | Deterministic warnings for repeated rejects, impossible jumps, mock/invalid fixes and degraded accuracy; unit tests added. | Tune thresholds with real Riyadh GPS traces; add navigation-provider and route topology anomaly rules. |
+| Wrong-carriageway prevention | V3 route matcher has heading/continuity penalties; OSRM candidate selection now scores reliable origin heading and snapped start; origin bearing tolerance tightened. | Not a guarantee. Requires field tests on divided roads and a routing provider/road graph with reliable turn restrictions. |
+| Cluster ranking | Mapped restaurant/brand evidence balanced with a clearly labelled distance-derived urban ETA. No live demand is claimed. | Road-network travel time/complexity and genuine opportunity data remain unavailable; do not present predictions as live orders. |
+| Local learning | Bounded per-cluster aggregate counters, small score adjustment, user pause/reset controls, and remote feature disable. | Validate with usage; provide a stronger explanation/consent screen before collecting broader outcomes. |
+| Remote configuration | Render endpoint serves versioned declarative JSON signed with HMAC derived from the existing device token; Android verifies signature and compatibility, caches safely and falls back offline. | Test live device fetch and signature rejection; remote UI/workflow module runtime, staged activation and rollback are not yet implemented. No remote native code execution. |
+| Resource economy | User toggle reduces GPS and compass sampling; offline map download is Wi-Fi-only; diagnostics storage is bounded. | Battery/data measurements on target handset and offline route behavior. |
+| Voice | Existing Arabic/English TTS navigation guidance remains. | Voice input/command recognition is not implemented; it requires an explicit microphone permission decision. |
+| Release | CI run 91 and run 109 passed on earlier branch heads; later run 118 was queued at last check. | CI on the final integrated head, secure release signing, dependency/security review, real-device and road tests. |
+
+### Current hard limits
+
+- The OSRM public demo remains a best-effort routing source, not a production SLA or complete legal-road guarantee.
+- The local Riyadh database describes mapped restaurants and clusters, not live order volume.
+- Diagnostics remain local and encrypted; no location trace is uploaded automatically.
+- Remote configuration can change only declared, validated settings/feature flags. New native Android capabilities still require an APK update.
+- A successful CI build does not substitute for road testing on the user's phone.
