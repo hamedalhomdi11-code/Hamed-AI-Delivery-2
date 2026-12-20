@@ -1006,6 +1006,10 @@ private fun HamedDriverApp() {
                             color=if(diagnosticsPaused) Color(0xFFFFC36B) else Lime,fontSize=12.sp
                         )
                         Text(
+                            (if(arabic) "أحداث تعذر حفظها: " else "Events not recorded: ")+GpsBlackBox.droppedEventCount(),
+                            color=if(GpsBlackBox.droppedEventCount()>0) Color(0xFFFFC36B) else Soft,fontSize=9.sp
+                        )
+                        Text(
                             if(remoteConfigVerified) {
                                 if(arabic) "إعدادات Render الموقعة: إصدار ${remoteConfig?.optInt("config_version",0) ?: 0}" else "Signed Render config: version ${remoteConfig?.optInt("config_version",0) ?: 0}"
                             } else {
