@@ -189,11 +189,11 @@ object GpsBlackBox {
         val payload = ByteArray(cipher.iv.size + encrypted.size)
         System.arraycopy(cipher.iv, 0, payload, 0, cipher.iv.size)
         System.arraycopy(encrypted, 0, payload, cipher.iv.size, encrypted.size)
-        return Base64.getEncoder().withoutPadding().encodeToString(payload)
+        return java.util.Base64.getEncoder().withoutPadding().encodeToString(payload)
     }
 
     internal fun decrypt(encoded: String, key: SecretKey): String {
-        val payload = Base64.getDecoder().decode(encoded)
+        val payload = java.util.Base64.getDecoder().decode(encoded)
         require(payload.size > IV_BYTES + 16) { "Invalid encrypted event" }
         val iv = payload.copyOfRange(0, IV_BYTES)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
