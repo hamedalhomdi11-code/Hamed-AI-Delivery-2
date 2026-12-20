@@ -256,6 +256,7 @@ private fun HamedDriverApp() {
     var diagnosticEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
     var diagnosticsLoading by remember { mutableStateOf(false) }
     var diagnosticsPaused by remember { mutableStateOf(GpsBlackBox.isPaused(context)) }
+    var learningPaused by remember { mutableStateOf(ClusterLearningStore.isPaused()) }
     var confirmDiagnosticReset by remember { mutableStateOf(false) }
     var replayPoints by remember { mutableStateOf(emptyList<Pair<Double,Double>>()) }
     var replayIndex by remember { mutableIntStateOf(0) }
@@ -973,6 +974,20 @@ private fun HamedDriverApp() {
                             }
                             OutlinedButton(onClick={refreshDiagnostics()},modifier=Modifier.weight(1f),enabled=!diagnosticsLoading) {
                                 Text(if(diagnosticsLoading) (if(arabic) "جارٍ القراءة..." else "Loading...") else (if(arabic) "تحديث السجلات" else "Refresh"))
+                            }
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick={
+                                learningPaused=!learningPaused
+                                ClusterLearningStore.setPaused(learningPaused)
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(learningPaused) (if(arabic) "استئناف التعلم" else "Resume learning") else (if(arabic) "إيقاف التعلم" else "Pause learning"))
+                            }
+                            OutlinedButton(onClick={
+                                ClusterLearningStore.reset()
+                                learningPaused=ClusterLearningStore.isPaused()
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(arabic) "تصفير التعلم" else "Reset learning")
                             }
                         }
                         val counts=diagnosticEvents.groupingBy { it.optString("type","unknown") }.eachCount()
