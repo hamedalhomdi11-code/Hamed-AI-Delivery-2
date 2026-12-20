@@ -217,7 +217,11 @@ object RemoteAppRuntime {
 
     /** Stable registry exposed to the bridge so authoring tools can discover host features. */
     fun capabilityRegistry(): JSONArray = JSONArray().apply {
-        capabilityArguments.forEach { (id, spec) ->
+        val bridgeCapabilities = setOf(
+            "map.zoom_in", "map.zoom_out", "map.recenter", "map.fit_route", "map.set_zoom",
+            "hotspots.refresh", "dashboard.open", "wait_timer.start", "wait_timer.stop"
+        )
+        capabilityArguments.filterKeys { it in bridgeCapabilities }.forEach { (id, spec) ->
             put(JSONObject()
                 .put("id", id)
                 .put("arguments", JSONArray(spec.allowed.sorted()))
