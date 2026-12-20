@@ -1,5 +1,6 @@
 package com.hamed.delivery2
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,28 +12,32 @@ class RemoteRuleEngineTest {
     )
 
     @Test fun appliesRemoteRulesDeterministically() {
-        val rules = JSONObject("""{
-          "schema_version":1,"rules_version":4,"rules":[
-            {"id":"demand-high","feature":"demand","operator":"gte","threshold":0.8,"weight":30},
-            {"id":"nearby","feature":"distance_meters","operator":"lte","threshold":1000,"weight":20},
-            {"id":"variety","feature":"variety","operator":"gte","threshold":0.8,"weight":10}
-          ]}""")
+        val rules = JSONObject()
+            .put("schema_version", 1)
+            .put("rules_version", 4)
+            .put("rules", JSONArray()
+                .put(JSONObject().put("id", "demand-high").put("feature", "demand").put("operator", "gte").put("threshold", 0.8).put("weight", 30))
+                .put(JSONObject().put("id", "nearby").put("feature", "distance_meters").put("operator", "lte").put("threshold", 1000).put("weight", 20))
+                .put(JSONObject().put("id", "variety").put("feature", "variety").put("operator", "gte").put("threshold", 0.8).put("weight", 10)))
         val result = RemoteRuleEngine.evaluate(rules, input)
-        assertNotNull(result)
+        assertNotNull("valid rule package should be accepted", result)
         assertEquals(50.0, result!!.score, 0.0)
         assertEquals(listOf("demand-high", "nearby"), result.matchedRules)
         assertEquals(4, result.rulesVersion)
     }
 
     @Test fun rejectsUnknownFeaturesAndOperators() {
-        val badFeature = JSONObject("""{"schema_version":1,"rules_version":1,"rules":[{"id":"x","feature":"arbitrary_code","operator":"gte","threshold":1,"weight":1}]}""")
-        val badOperator = JSONObject("""{"schema_version":1,"rules_version":1,"rules":[{"id":"x","feature":"demand","operator":"eval","threshold":1,"weight":1}]}""")
+        val badFeature = JSONObject().put("schema_version", 1).put("rules_version", 1)
+            .put("rules", JSONArray().put(JSONObject().put("id", "x").put("feature", "arbitrary_code").put("operator", "gte").put("threshold", 1).put("weight", 1)))
+        val badOperator = JSONObject().put("schema_version", 1).put("rules_version", 1)
+            .put("rules", JSONArray().put(JSONObject().put("id", "x").put("feature", "demand").put("operator", "eval").put("threshold", 1).put("weight", 1)))
         assertNull(RemoteRuleEngine.evaluate(badFeature, input))
         assertNull(RemoteRuleEngine.evaluate(badOperator, input))
     }
 
     @Test fun rejectsUnboundedOrNonFiniteWeights() {
-        val bad = JSONObject("""{"schema_version":1,"rules_version":1,"rules":[{"id":"x","feature":"demand","operator":"gte","threshold":0,"weight":1000000}]}""")
+        val bad = JSONObject().put("schema_version", 1).put("rules_version", 1)
+            .put("rules", JSONArray().put(JSONObject().put("id", "x").put("feature", "demand").put("operator", "gte").put("threshold", 0).put("weight", 1000000)))
         assertNull(RemoteRuleEngine.evaluate(bad, input))
     }
 
