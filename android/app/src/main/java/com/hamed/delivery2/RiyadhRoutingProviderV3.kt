@@ -29,13 +29,14 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
     suspend fun buildRoute(
         origin: LocationFixV3,
         destination: GeoPointV3,
-        english: Boolean
+        english: Boolean,
+        economyMode: Boolean = false
     ): NavigationRouteBundleV3 = withContext(Dispatchers.IO) {
         val heading = origin.bearingDeg?.takeIf { origin.speedMps >= 3.0 && origin.accuracyM <= 25.0 }
         val bearingQuery = heading?.let { "&bearings=${it.toInt().coerceIn(0,359)},45;" } ?: ""
         val url = "https://router.project-osrm.org/route/v1/driving/" +
             "${origin.point.lon},${origin.point.lat};${destination.lon},${destination.lat}" +
-            "?overview=full&geometries=geojson&steps=true&alternatives=3&continue_straight=false${bearingQuery}"
+            "?overview=full&geometries=geojson&steps=true&alternatives=${if(economyMode) 1 else 3}&continue_straight=false${bearingQuery}"
         val request = Request.Builder().url(url)
             .header("User-Agent", "Hamed-AI-Delivery-2/3.0")
             .build()
