@@ -1,0 +1,136 @@
+package com.hamed.delivery2
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+/**
+ * Compose renderer for the bounded RemoteAppRuntime tree.
+ *
+ * The renderer owns layout and navigation. Device operations are delegated to the
+ * host capability dispatcher; map and hotspot components are supplied by the host
+ * as native slots so a remote package cannot construct arbitrary Android views.
+ */
+@Composable
+fun RemoteAppRuntimeHost(
+    packageData: RemoteAppRuntime.ScreenPackage,
+    onCapability: (String, JSONObject) -> Boolean,
+    mapContent: @Composable () -> Unit,
+    hotspotContent: @Composable () -> Unit,
+    onClose: () -> Unit
+) {
+    var currentScreen by remember(packageData.version, packageData.sourceDigest) {
+        mutableStateOf(packageData.startScreen)
+    }
+    val screen = packageData.screens[currentScreen] ?: packageData.screens[packageData.startScreen]
+    BackHandler(enabled = true) {
+        if (currentScreen != packageData.startScreen) currentScreen = packageData.startScreen else onClose()
+    }
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(currentScreen, style = MaterialTheme.typography.titleMedium)
+            screen?.children?.forEach { node ->
+                RemoteRuntimeNode(
+                    node = node,
+                    mapContent = mapContent,
+                    hotspotContent = hotspotContent,
+                    onWorkflow = { workflowId ->
+                        RemoteAppRuntime.executeWorkflow(packageData, workflowId) { capability, arguments ->
+                            if (capability == "ui.navigate") {
+                                val target = arguments.optString("screen_id")
+                                if (packageData.screens.containsKey(target)) {
+                                    currentScreen = target
+                                    true
+                                } else false
+                            } else onCapability(capability, arguments)
+                        }.success
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteRuntimeNode(
+    node: RemoteAppRuntime.UiNode,
+    mapContent: @Composable () -> Unit,
+    hotspotContent: @Composable () -> Unit,
+    onWorkflow: (String) -> Unit
+) {
+    val props = node.properties
+    val gap = props.optInt("gap", 8).coerceIn(0, 48).dp
+    val padding = props.optInt("padding", 12).coerceIn(0, 48).dp
+    when (node.type) {
+        RemoteAppRuntime.NodeType.SCREEN,
+        RemoteAppRuntime.NodeType.COLUMN -> Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+        }
+        RemoteAppRuntime.NodeType.ROW -> Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+        }
+        RemoteAppRuntime.NodeType.CARD -> Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(props.optInt("corner_radius", 18).coerceIn(0, 40).dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(padding),
+                verticalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+            }
+        }
+        RemoteAppRuntime.NodeType.TEXT -> Text(
+            text = node.text.orEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodyLarge
+        )
+        RemoteAppRuntime.NodeType.BUTTON -> Button(
+            onClick = { node.action?.let(onWorkflow) },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(node.text.orEmpty()) }
+        RemoteAppRuntime.NodeType.MAP -> Box(
+            modifier = Modifier.fillMaxWidth().height(
+                props.optInt("map_height", 240).coerceIn(120, 720).dp
+            )
+        ) { mapContent() }
+        RemoteAppRuntime.NodeType.CLUSTER_LIST -> Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+        ) { hotspotContent() }
+        RemoteAppRuntime.NodeType.SPACER -> Spacer(
+            modifier = Modifier.fillMaxWidth().height(props.optInt("height", 12).coerceIn(0, 240).dp)
+        )
+    }
+}
