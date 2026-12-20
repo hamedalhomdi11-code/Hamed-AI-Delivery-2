@@ -1,0 +1,81 @@
+package com.hamed.delivery2
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class RemoteAppRuntimeTest {
+    private fun validPackage(): JSONObject = JSONObject()
+        .put("runtime_schema", RemoteAppRuntime.SCHEMA_VERSION)
+        .put("version", 3)
+        .put("start_screen", "home")
+        .put("screens", JSONArray().put(
+            JSONObject()
+                .put("type", "screen")
+                .put("id", "home")
+                .put("children", JSONArray().put(
+                    JSONObject()
+                        .put("type", "column")
+                        .put("id", "content")
+                        .put("children", JSONArray().put(
+                            JSONObject().put("type", "button").put("id", "open-map")
+                                .put("text", "Open map").put("action", "open_map")
+                        ))
+                ))
+        ))
+        .put("workflows", JSONObject().put("open_map", JSONArray().put(
+            JSONObject().put("capability", "ui.navigate")
+                .put("arguments", JSONObject().put("screen_id", "map"))
+        )))
+        .put("screens", JSONArray()
+            .put(JSONObject().put("type", "screen").put("id", "home")
+                .put("children", JSONArray().put(JSONObject().put("type", "button").put("id", "open-map")
+                    .put("text", "Open map").put("action", "open_map"))))
+            .put(JSONObject().put("type", "screen").put("id", "map"))
+        )
+
+    @Test fun acceptsBoundedDeclarativeScreensAndKnownWorkflow() {
+        val parsed = RemoteAppRuntime.parse(validPackage(), "sha256:test")
+        assertTrue(parsed.isSuccess)
+        assertEquals("home", parsed.getOrThrow().startScreen)
+        assertEquals("ui.navigate", parsed.getOrThrow().workflows["open_map"]!!.single().capability)
+    }
+
+    @Test fun rejectsUnknownCapabilities() {
+        val json = validPackage()
+        json.getJSONObject("workflows").put("open_map", JSONArray().put(
+            JSONObject().put("capability", "run.arbitrary_code")
+        ))
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
+    }
+
+    @Test fun rejectsMissingRequiredArguments() {
+        val json = validPackage()
+        json.getJSONObject("workflows").put("open_map", JSONArray().put(
+            JSONObject().put("capability", "ui.navigate").put("arguments", JSONObject())
+        ))
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
+    }
+
+    @Test fun rejectsOutOfRangeMapZoom() {
+        val json = validPackage()
+        json.getJSONObject("workflows").put("open_map", JSONArray().put(
+            JSONObject().put("capability", "map.set_zoom")
+                .put("arguments", JSONObject().put("zoom", 99))
+        ))
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
+    }
+
+    @Test fun rejectsButtonsWithoutWorkflowAndUnknownProperties() {
+        val json = validPackage()
+        json.getJSONArray("screens").getJSONObject(0).getJSONArray("children")
+            .getJSONObject(0).put("action", "missing_workflow")
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
+
+        val invalidStyle = validPackage()
+        invalidStyle.getJSONArray("screens").getJSONObject(0)
+            .put("properties", JSONObject().put("arbitrary_code", "bad"))
+        assertTrue(RemoteAppRuntime.parse(invalidStyle, "digest").isFailure)
+    }
+}
