@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun RemoteExperienceHost(
     experience: RemoteExperiencePackage,
+    isStaged: Boolean,
+    onActivate: () -> Unit,
     onClose: () -> Unit,
     onCapability: (String) -> Unit
 ) {
@@ -52,6 +54,9 @@ fun RemoteExperienceHost(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(experience.title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text(screen?.title.orEmpty(), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                if (isStaged && experience.replaceHome) {
+                    Button(onClick = onActivate) { Text("تفعيل الواجهة الجديدة") }
                 }
                 OutlinedButton(onClick = onClose) { Text("إغلاق") }
             }
