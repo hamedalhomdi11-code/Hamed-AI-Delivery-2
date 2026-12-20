@@ -372,6 +372,20 @@ private fun HamedDriverApp() {
                     }
                 }
             }
+            "zoom_in", "zoom_out" -> {
+                val activeMap=map
+                if(activeMap==null) status=if(arabic) "الخريطة غير متاحة" else "Map is unavailable"
+                else runCatching {
+                    val currentZoom=activeMap.cameraPosition.zoom
+                    val targetZoom=(currentZoom + if(action=="zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                    if(targetZoom==currentZoom) error("Zoom limit reached")
+                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                }.onSuccess {
+                    status=if(arabic) "تم تغيير تكبير الخريطة دون تغيير المسار أو متابعة الموقع" else "Map zoom changed without changing route or follow state"
+                }.onFailure {
+                    status=it.message ?: if(arabic) "تعذر تغيير التكبير" else "Map zoom failed"
+                }
+            }
             "recenter_map" -> {
                 val fix=DriverLocation.current
                 if(fix==null) status=if(arabic) "الموقع الحالي غير متاح" else "Current location unavailable"
