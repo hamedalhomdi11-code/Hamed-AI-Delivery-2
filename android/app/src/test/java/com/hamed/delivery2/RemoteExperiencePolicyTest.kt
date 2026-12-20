@@ -106,6 +106,25 @@ class RemoteExperiencePolicyTest {
         assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
+    @Test fun acceptsSafeProgressAndMetricComponents() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("progress", "progress", value = 0.7f),
+                RemoteUiNode("metric", "metric", text = "Battery", target = "88%")
+            ))
+        ))
+        assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
+    @Test fun rejectsOutOfRangeProgressValues() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("progress", "progress", value = 1.5f)
+            ))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
     @Test fun rejectsDuplicateScreenIds() {
         val pkg = validPackage().copy(screens = listOf(
             validPackage().screens.first(),
