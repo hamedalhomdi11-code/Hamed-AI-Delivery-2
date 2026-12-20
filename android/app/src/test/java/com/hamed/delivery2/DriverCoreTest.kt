@@ -88,17 +88,17 @@ class DriverCoreTest {
         try {
             CourierRules.resetRemoteRankingConfigForTests()
             val baseline=CourierRules.estimateUrbanDriveMinutes(1_000.0)
-            val applied=CourierRules.applyRemoteRankingConfig(org.json.JSONObject()
-                .put("road_distance_factor",1.5)
-                .put("urban_speed_kmh",30.0)
-                .put("travel_time_weight_minutes",30.0)
-                .put("tier1_brand_weight",4.0))
+            val applied=CourierRules.applyRemoteRankingConfig(mapOf(
+                "road_distance_factor" to 1.5,
+                "urban_speed_kmh" to 30.0,
+                "travel_time_weight_minutes" to 30.0,
+                "tier1_brand_weight" to 4.0))
             assertTrue(applied)
             val updated=CourierRules.estimateUrbanDriveMinutes(1_000.0)
             assertTrue(updated < baseline)
             val before=CourierRules.priorityHotspotPotentialScore(
                 listOf(FoodPlace("a","A",24.7,46.6,"restaurant",priorityTier=1,brandId="brand-a")),100.0)
-            CourierRules.applyRemoteRankingConfig(org.json.JSONObject().put("tier1_brand_weight",8.0))
+            CourierRules.applyRemoteRankingConfig(mapOf("tier1_brand_weight" to 8.0))
             val after=CourierRules.priorityHotspotPotentialScore(
                 listOf(FoodPlace("a","A",24.7,46.6,"restaurant",priorityTier=1,brandId="brand-a")),100.0)
             assertTrue(after > before)
@@ -111,7 +111,7 @@ class DriverCoreTest {
         try {
             CourierRules.resetRemoteRankingConfigForTests()
             val baseline=CourierRules.estimateUrbanDriveMinutes(1_000.0)
-            assertTrue(!CourierRules.applyRemoteRankingConfig(org.json.JSONObject().put("urban_speed_kmh",500.0)))
+            assertTrue(!CourierRules.applyRemoteRankingConfig(mapOf("urban_speed_kmh" to 500.0)))
             assertEquals(baseline,CourierRules.estimateUrbanDriveMinutes(1_000.0),0.0001)
         } finally {
             CourierRules.resetRemoteRankingConfigForTests()
