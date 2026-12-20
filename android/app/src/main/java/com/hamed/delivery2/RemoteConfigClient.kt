@@ -124,7 +124,7 @@ object RemoteConfigClient {
             .putBoolean("remote_enabled", features.optBoolean("gps_black_box", true)).apply()
         context.applicationContext.getSharedPreferences("cluster_learning", Context.MODE_PRIVATE).edit()
             .putBoolean("remote_enabled", features.optBoolean("local_cluster_learning", true)).apply()
-        return CourierRules.applyRemoteRankingConfig(config.optJSONObject("ranking"))
+        return runCatching { CourierRules.applyRemoteRankingConfig(config.optJSONObject("ranking")) }.getOrDefault(false)
     }
 
     private fun recordConfigAudit(context:Context,config:JSONObject,payload:String,rankingApplied:Boolean) {
