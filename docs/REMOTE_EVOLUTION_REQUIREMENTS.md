@@ -657,3 +657,11 @@ This entry records additional gaps found by inspecting the actual Android source
 - **Release gate recheck:** latest repository run `50666355814` is Android CI for the documentation commit and succeeded. It is not the signed-release workflow. No signed-release run is evidenced by this check. The signed release remains unbuilt/unverified; do not substitute Android CI success for a signed APK.
 - **Required next implementation/test gates:** (1) implement a production-quality remote experience package that actually represents the app's intended delivery workflow before enabling `replace_home`; (2) expand supported remote feature compositions only through reviewed host capabilities and schema versioning; (3) expose a secure assistant-side invocation path for the authenticated gateway without sharing API tokens in chat; (4) run paired-phone end-to-end tests for GPS/time/diagnostics/route-preview/route-start/acknowledgement, permission denial, offline recovery, and remote UI activation/rollback; (5) resolve Render log retrieval 503; (6) execute and verify the signed Release APK workflow and then perform the user's physical-phone acceptance tests.
 - **Status:** additional gaps verified at source/configuration/service-metadata level. No APK was built in this audit, no phone was commanded, no physical-device acceptance test was performed, and no screenshot was captured. This entry is append-only and must remain part of the release checklist.
+
+
+### Signed-release automation update — 2026-12-20
+
+- The signed-release workflow was changed to run automatically on pushes to `main` that modify `android/**` or the signed-release workflow itself, while retaining manual dispatch. This avoids depending on a separate manual launch for the current app-source release gate.
+- The change was committed as `52d913b9226b38adbcf0c10cee193e310db56ba7`.
+- GitHub Actions created signed-release run `50666756619` for that commit. At the time of this entry, the run existed and its `release` job was still queued. This is evidence that the build was triggered, **not** evidence that it succeeded or produced an APK.
+- Next gate: inspect the completed run, validate all release checks and artifact checksums/signature, and only then mark the signed APK build complete.
