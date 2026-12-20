@@ -42,6 +42,24 @@ class RemoteAppRuntimeTest {
         assertEquals("ui.navigate", parsed.getOrThrow().workflows["open_map"]!!.single().capability)
     }
 
+    @Test fun acceptsExtendedVisualComponentsAndBoundedStyles() {
+        val json = validPackage()
+        val home = json.getJSONArray("screens").getJSONObject(0)
+        home.getJSONArray("children").put(
+            JSONObject().put("type", "badge").put("id", "status-badge")
+                .put("text", "متصل").put("properties", JSONObject().put("tone", "positive"))
+        )
+        home.getJSONArray("children").put(
+            JSONObject().put("type", "progress").put("id", "load-progress")
+                .put("properties", JSONObject().put("value", 0.65))
+        )
+        home.getJSONArray("children").put(
+            JSONObject().put("type", "metric").put("id", "orders-metric")
+                .put("text", "الطلبات").put("properties", JSONObject().put("value", "12"))
+        )
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isSuccess)
+    }
+
     @Test fun rejectsUnknownCapabilities() {
         val json = validPackage()
         json.getJSONObject("workflows").put("open_map", JSONArray().put(
