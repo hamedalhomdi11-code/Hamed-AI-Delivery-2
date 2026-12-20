@@ -550,3 +550,14 @@ This is an implementation record, not a completion claim.
 - Remote configuration now supports short, bounded multi-step action workflows. Sequences are limited to five actions; multi-step workflows may use only safe map/UI actions. Sensitive actions remain single-step and use their existing explicit controls.
 - Backend config branch `feature/promise-runtime-phase2-config` publishes config version 4 with the new bounded ranking fields and a sample safe map workflow. Backend CI run `50657788029` passed.
 - Android phase-2 branch: `feature/promise-runtime-phase2`. Its latest tests/build must pass before these changes are accepted into the main candidate.
+
+
+### Failure 9 — JUnit workflow tests were appended outside the test class
+
+- **Requested outcome:** validate bounded remote multi-step workflow sequences.
+- **Expected:** both positive and negative workflow tests are discovered as methods on `RemoteConfigClientTest`.
+- **Actual:** CI run `50658010521` compiled the source but JUnit reported `RemoteConfigClientTestKt > initializationError` with `InvalidTestClassError`.
+- **Evidence-based cause:** the two new test functions were placed after the class-closing brace.
+- **Fix:** moved both tests inside `RemoteConfigClientTest` in commit `662d757b`.
+- **Acceptance test:** rerun the complete Android CI workflow and verify JUnit discovers and passes the full test class.
+- **Status:** source fix committed; verification pending run `50658184351`.
