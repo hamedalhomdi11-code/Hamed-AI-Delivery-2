@@ -326,6 +326,32 @@ private fun HamedDriverApp() {
     val animatedRouteDistance=routeUiDistance
     val predictedDisplayDistance=routeUiDistance.toDouble()
 
+    fun runSafeDiagnosticSelfCheck():Boolean {
+        val boundsValid=RouteOverviewBoundsCalculator.calculate(
+            listOf(24.7136 to 46.6753,24.7142 to 46.6760,24.7148 to 46.6765),null
+        )!=null
+        val invalidBoundsRejected=RouteOverviewBoundsCalculator.calculate(
+            listOf(Double.NaN to 46.6753,24.7142 to 46.6760),null
+        )==null
+        val detector=GpsAnomalyDetector()
+        detector.observe(false,"accuracy_over_limit",1_000L,55f)
+        detector.observe(false,"accuracy_over_limit",2_000L,58f)
+        val anomalyDetected=detector.observe(false,"accuracy_over_limit",3_000L,60f)?.code=="gps_rejection_burst"
+        val adviceAvailable=GpsDiagnosticAdvisor.advice("gps_rejection_burst")!=null
+        val passed=boundsValid && invalidBoundsRejected && anomalyDetected && adviceAvailable
+        GpsBlackBox.recordNavigationEvent(context,"diagnostic_self_check",JSONObject()
+            .put("passed",passed).put("route_bounds",boundsValid)
+            .put("invalid_bounds_rejected",invalidBoundsRejected)
+            .put("anomaly_detector",anomalyDetected).put("advisor",adviceAvailable)
+            .put("remote_config_verified",remoteConfigVerified))
+        status=if(passed) {
+            if(arabic) "نجح الفحص الذاتي الآمن؛ لم يتم تغيير إعدادات الجهاز" else "Safe self-check passed; no device settings were changed"
+        } else {
+            if(arabic) "تعثر الفحص الذاتي؛ راجع لوحة التشخيص" else "Self-check failed; review diagnostics"
+        }
+        return passed
+    }
+
     fun runRemoteWorkflow(action:String) {
         when(action) {
             "fit_route" -> {
@@ -356,6 +382,7 @@ private fun HamedDriverApp() {
                 }
             }
             "show_dashboard" -> showPlaces=true
+            "diagnostic_self_check" -> runSafeDiagnosticSelfCheck()
         }
     }
 
@@ -661,6 +688,10 @@ private fun HamedDriverApp() {
             "show_dashboard" -> {
                 showPlaces=true
                 HamedBridgeClient.acknowledge(commandId,true,"Hotspot dashboard opened")
+            }
+            "diagnostic_self_check" -> {
+                val passed=runSafeDiagnosticSelfCheck()
+                HamedBridgeClient.acknowledge(commandId,passed,if(passed) "Safe local diagnostic self-check passed" else "Safe local diagnostic self-check failed")
             }
             "fuel_estimate" -> HamedBridgeClient.acknowledge(commandId,false,"Fuel economy and fuel price settings are not configured yet")
             else -> HamedBridgeClient.acknowledge(commandId,false,"Unsupported command")
