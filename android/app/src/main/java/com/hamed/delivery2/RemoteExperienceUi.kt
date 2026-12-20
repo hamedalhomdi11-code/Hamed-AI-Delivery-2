@@ -89,7 +89,13 @@ private fun RemoteExperienceNode(
             fontWeight = if (node.variant == "title" || node.variant == "subtitle") FontWeight.Bold else FontWeight.Normal
         )
         "button" -> Button(
-            onClick = { if (node.action == "navigate") onNavigate(node.target) else onCapability(node.action) },
+            onClick = {
+                when (node.action) {
+                    "navigate" -> onNavigate(node.target)
+                    "back" -> onNavigate("")
+                    else -> onCapability(node.action)
+                }
+            },
             modifier = Modifier.fillMaxWidth()
         ) { Text(node.text) }
         "spacer" -> Spacer(Modifier.width(1.dp).height(12.dp))
