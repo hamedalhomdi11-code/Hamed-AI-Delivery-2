@@ -369,3 +369,65 @@ This is a **mandatory target requirement, not a statement of current capability*
 - **Acknowledgement and safety requirements:** distinguish command accepted, route calculated, overview displayed, and navigation started; do not report navigation started until the phone actually enters the active-navigation state. Keep the existing user-directed route request semantics and do not silently start a different destination.
 - **Acceptance test:** send a destination while the map is zoomed in. Verify the phone calculates the route, automatically zooms out to show the entire route, holds that overview for the configured few seconds, and then smoothly switches into navigation-follow mode with the arrow correctly aligned. Verify no manual `fit_route` command is needed; test route-calculation failure, rapid second destination, stop/cancel during preview, app backgrounding, and ordinary off-route rerouting.
 - **Status:** capability gap documented from source inspection; no code change, APK build, or on-device implementation has been performed as part of this entry.
+
+
+## Implementation progress — 2026-12-20 (promise-runtime phase 1)
+
+This is an implementation record, not a completion claim.
+
+### Android host changes committed on `feature/promise-runtime-phase1`
+
+- Added a versioned declarative remote-experience model with bounded screen/component counts, depth and text limits, unique identifiers, navigation-target validation, and a strict host-capability allowlist. Arbitrary downloaded code, reflection, arbitrary URLs, and remote permission grants are not supported.
+- Added a signed remote package client using the paired device token and the existing HMAC-SHA256 verification primitive. It validates host compatibility and rejects version rollback; it keeps the prior known-good package for local recovery.
+- Added a Compose renderer for remote screens, rows, columns, cards, text, buttons, navigation, and back navigation. The installed host can render a remote experience without replacing its Android package.
+- Integrated remote package polling and an entry point in the installed app.
+- Added structured device command results for precise location (requires fine-location permission and a fresh fix), device local time/time zone, and basic diagnostics (app version, network type, battery percentage, GPS/bridge state).
+- Added remote zoom-in/zoom-out command handlers, with bounded zoom and no route geometry changes.
+- Updated `draw_route` to request a full-route overview, hold it briefly, then enter navigation-follow mode; `route_preview` remains preview-only. Route payload parsing now prefers `name` and retains `label` as a compatibility fallback.
+- Added deterministic unit tests for remote package model validation and capability allowlisting.
+
+### Android verification evidence
+
+- GitHub Actions run `50654932279`, commit `1c62fdb6cd14156f5cc396364ab521b22ba9def9`: **success**. Kotlin unit tests passed; Android debug APKs were built; package/signature checks and the embedded Riyadh database checks passed.
+- That successful run predates the final two small commits `15861814` and `0ba175e1`; their CI runs were still in progress when this record was written. Do not treat the earlier successful run as verification of those later commits.
+- No APK from this phase has been installed or tested on the user's physical phone. No production release or merge to `main` is claimed.
+
+### Backend changes committed on `hamed-maps-gateway:feature/remote-experience-api`
+
+- Added `GET /v1/experience`, authenticated with the paired device token and returning an HMAC-SHA256-signed declarative package.
+- Added `GET /v1/capability-registry` and expanded the command allowlist for device location, local time, diagnostics, and map zoom.
+- Added a sample versioned `experience.json` and API documentation.
+- Added backend CI. Run `50655042404` completed successfully, including Python compilation and four API unit tests.
+- These backend changes are on a feature branch only; the Render production service is still configured to deploy from `hamed-ai-delivery2-chatgpt-bridge`. The new endpoint has **not** been deployed to Render or verified against a physical paired phone.
+
+### Still required by the promise file — not implemented or not verified
+
+- Secure screenshot capture/upload/retrieval with explicit consent, privacy indicator, retention/deletion controls, and an assistant-inspectable private artifact path.
+- A connected assistant tool path that can invoke the bridge API and retrieve structured command results without exposing secrets. The API implementation alone is not proof that ChatGPT can call it.
+- A general extensible workflow/event/timer engine; current remote actions still invoke precompiled host capabilities.
+- A true sandboxed signed feature-module runtime with dependency/resource enforcement and module lifecycle management. The declarative UI renderer is not arbitrary feature-code delivery.
+- Staged preview/approval for high-impact experience replacements, atomic activation, health checks, audit trail, rollback tests, offline recovery tests, and module compatibility tests.
+- Physical-device end-to-end tests for GPS, time, diagnostics, screenshot consent, route overview timing, automatic navigation transition, remote zoom, command acknowledgements, network loss, and permission denial.
+- Complete failure-ledger coverage and evidence-based field testing for courier hotspot recommendations.
+
+### Engineering failure ledger — 2026-12-20
+
+#### Failure 1 — JVM unit tests used Android JSON stubs
+
+- **Requested outcome:** validate remote experience package safety through JVM unit tests.
+- **Expected:** malformed/unsupported package data is rejected by the policy tests.
+- **Actual:** the first test implementation constructed Android `org.json.JSONObject` values in local JVM tests; Android stub methods threw `RuntimeException`, causing four new tests to fail in run `50654531603`.
+- **Affected component:** Android unit tests / remote-experience policy.
+- **Cause:** Android framework JSON stubs are not a suitable pure-JVM test implementation.
+- **Fix:** moved the policy invariants into a pure data-model validator shared by the JSON parser and JVM tests; tests now construct Kotlin model objects.
+- **Verification:** a subsequent Android CI run `50654932279` passed. Later commits still require their own CI verification.
+
+#### Failure 2 — unnecessary JSON test dependency hit Maven Central rate limiting
+
+- **Requested outcome:** provide a real JSON implementation to the JVM tests.
+- **Expected:** Gradle resolves the additional test dependency.
+- **Actual:** Maven Central returned HTTP 429 while resolving `org.json:json:20240303` in run `50654565704`.
+- **Affected component:** Android CI dependency resolution.
+- **Cause:** external Maven Central rate limiting; not an Android source compilation error.
+- **Fix:** removed the additional dependency and replaced those tests with pure Kotlin model tests.
+- **Verification:** run `50654932279` passed after removal; later commits still require their own CI verification.
