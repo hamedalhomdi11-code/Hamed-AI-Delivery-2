@@ -665,3 +665,11 @@ This entry records additional gaps found by inspecting the actual Android source
 - The change was committed as `52d913b9226b38adbcf0c10cee193e310db56ba7`.
 - GitHub Actions created signed-release run `50666756619` for that commit. At the time of this entry, the run existed and its `release` job was still queued. This is evidence that the build was triggered, **not** evidence that it succeeded or produced an APK.
 - Next gate: inspect the completed run, validate all release checks and artifact checksums/signature, and only then mark the signed APK build complete.
+
+
+### Release failure diagnosis and correction — 2026-12-20
+
+- Run `50666756619` did **not** fail during compilation or APK assembly. The signed APK build and unit-test step completed successfully; keystore restoration and Riyadh database download/validation also passed.
+- The release gate failed in metadata verification because the runner did not have the standalone `apkanalyzer` command on PATH (`apkanalyzer: command not found`). Artifact upload was consequently skipped. No release artifact is accepted from this run.
+- Corrective change committed as `c193ced6ee2d5514e9c7930be03478eda3eeb454`: replace the unavailable `apkanalyzer` invocation with the Android SDK Build Tools `aapt dump badging` metadata parser, while retaining package/version assertions, apksigner verification, embedded database hash/integrity/count checks, and artifact upload.
+- This correction triggers a fresh signed-release run. Its result must be inspected before reporting the APK as delivered. This is a build-pipeline fix only; it does not complete the outstanding remote-experience implementation or physical-device acceptance tests.
