@@ -16,7 +16,7 @@ import javax.crypto.spec.SecretKeySpec
 data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
 
 object RemoteWorkflowPolicy {
-    private val allowedActions=setOf("fit_route","recenter_map","show_dashboard")
+    private val allowedActions=setOf("fit_route","recenter_map","show_dashboard","diagnostic_self_check")
     fun validate(rows:List<Map<String,String>>):List<RemoteWorkflow> {
         val seen=mutableSetOf<String>()
         return rows.take(8).mapNotNull { row ->
