@@ -39,6 +39,21 @@ class NavigationCoreV3Test {
         assertEquals(NavigationPhaseV3.REROUTE_REQUIRED,frame.phase)
         assertTrue("Rejected off-road fixes must not jump forward on the stale route",frame.distanceAlongM<40.0)
     }
+
+    @Test fun routeCandidateScoringPrefersReliableCurrentCarriagewayHeading() {
+        val east=listOf(GeoPointV3(24.71380,46.67530),GeoPointV3(24.71380,46.67600))
+        val west=listOf(GeoPointV3(24.71380,46.67530),GeoPointV3(24.71380,46.67500))
+        val reliable=fix(GeoPointV3(24.71380,46.67530),1000,speed=9.0,bearing=90.0,accuracy=5.0)
+        assertTrue(routeCandidateScore(reliable,east,600.0)<routeCandidateScore(reliable,west,580.0))
+    }
+
+    @Test fun routeCandidateScoringIgnoresUnreliableHeading() {
+        val east=listOf(GeoPointV3(24.71380,46.67530),GeoPointV3(24.71380,46.67600))
+        val west=listOf(GeoPointV3(24.71380,46.67530),GeoPointV3(24.71380,46.67500))
+        val unreliable=fix(GeoPointV3(24.71380,46.67530),1000,speed=0.5,bearing=90.0,accuracy=60.0)
+        assertTrue(routeCandidateScore(unreliable,west,500.0)<routeCandidateScore(unreliable,east,600.0))
+    }
+
     @Test fun inaccurateGpsCannotTriggerArrival(){
         val core=NavigationCoreV3();core.start(route(),fix(road.first(),1000))
         val frame=core.update(fix(road.last(),2000,accuracy=150.0))
