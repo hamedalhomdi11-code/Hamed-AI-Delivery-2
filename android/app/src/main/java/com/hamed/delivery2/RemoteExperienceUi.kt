@@ -34,6 +34,7 @@ fun RemoteExperienceHost(
     experience: RemoteExperiencePackage,
     isStaged: Boolean,
     onActivate: () -> Unit,
+    onHealthy: () -> Unit,
     onClose: () -> Unit,
     onCapability: (String) -> Unit
 ) {
@@ -41,6 +42,12 @@ fun RemoteExperienceHost(
     val screen = experience.screen(currentScreen) ?: experience.screen(experience.entryScreen)
     BackHandler(enabled = true) {
         if (currentScreen != experience.entryScreen) currentScreen = experience.entryScreen else onClose()
+    }
+    androidx.compose.runtime.LaunchedEffect(experience.version, isStaged) {
+        if (!isStaged) {
+            kotlinx.coroutines.delay(1500L)
+            onHealthy()
+        }
     }
     Surface(
         modifier = Modifier.fillMaxSize(),
