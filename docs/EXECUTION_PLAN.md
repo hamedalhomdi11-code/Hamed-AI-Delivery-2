@@ -1,41 +1,169 @@
-# Hamed AI Delivery 2 — Execution Plan
+# Hamed AI Delivery 2 — Approved Execution Plan
 
-## Status at kickoff
-- Repository: hamedalhomdi11-code/Hamed-AI-Delivery-2 (main).
-- The repository currently contains only a short README; no Android source tree or build workflow exists yet.
-- The previous Hamed-AI-delivery repository is a read-only engineering reference. Its inspected baseline uses Kotlin, Jetpack Compose, MapLibre, a location foreground service, route/hotspot logic, unit tests, and a GitHub Actions Android build.
-- The previous repository and the authoritative Riyadh database must not be modified.
+**Updated:** 2026-12-20  
+**Approved scope:** User approved the complete product roadmap and phased implementation.
 
-## Product direction
-Build an independent, native Android delivery-navigation product: minimal, calm driver-facing UI; capable modular engines behind it. Prioritize safe driving interactions, reliable location/map matching, route progress, restaurant-cluster discovery, delivery workflow, bilingual Arabic/English RTL/LTR, and offline resilience.
+## 1. Repository audit
 
-## Architecture principles
-1. Native Android app: Kotlin, Jetpack Compose, coroutines/Flow, lifecycle-aware components.
-2. Clear modules/layers: app shell, design system, domain models/use cases, data repositories, map/navigation engine, location platform service, hotspot discovery, delivery workflow, offline cache, and optional AI gateway.
-3. One authoritative location state pipeline feeds map matching, route progress, arrow pose, and camera follow. Never let separate UI timers invent independent positions.
-4. Keep route geometry immutable; derive completed/remaining geometry by projection along the matched route. Reject implausible GPS jumps and avoid switching to parallel roads without confidence.
-5. Restaurant search ranks clusters, not just individual venues. Distinguish mapped density from live demand; never imply orders are guaranteed.
-6. Local database access is read-only. Validate schema, integrity, row counts, and SHA-256 before packaging. Keep the source snapshot immutable and document provenance.
-7. Privacy and safety: tracking is explicit, visible, stoppable, and uses Android foreground-service requirements. No covert tracking; no fabricated traffic, ETA, or AI facts.
-8. External routing, maps, tiles, and AI providers must have explicit licensing, availability, cost, and offline reviews before production reliance.
+- Repository: `hamedalhomdi11-code/Hamed-AI-Delivery-2`.
+- Default branch: `main`.
+- Isolated implementation branch: `feature/approved-roadmap-phase1`, created from Build 57 candidate commit `dd3bb3ce53317c38c944c8a30d7d671120cbe9f6`.
+- The previous statement that the repository had no Android source tree or CI is obsolete. The repository contains a Kotlin Android app, MapLibre UI, foreground location service, local Riyadh database integration, ChatGPT bridge client, unit tests, and Android CI.
+- Main branch app metadata is versionCode 3 / `2.0.0-alpha03`; latest navigation candidate Build 57 declares versionCode 57 / `2.0.0-build57`.
+- Main CI run `50561767636` completed successfully. It ran `testDebugUnitTest`, built debug APKs, verified package ID/signatures and the embedded Riyadh database, and uploaded artifact `hamed-ai-delivery-2-debug-apk`.
+- Build 57 candidate CI run `47549252010` also completed successfully with the same build/database verification workflow.
+- These are CI results only. Neither run proves physical-device correctness or production readiness.
 
-## Delivery stages
-- Stage 0: repository/data audit, dependency decisions, architecture and acceptance criteria.
-- Stage 1: reproducible Android project skeleton, CI, first installable debug APK.
-- Stage 2: polished bilingual driver shell, accessibility, robust state/error/empty/loading UX.
-- Stage 3: location service, map rendering, continuous map-matched movement, camera follow, route progress and reroute tests.
-- Stage 4: Riyadh restaurant-cluster database integration and intelligent nearby-cluster ranking.
-- Stage 5: delivery state machine, shared destination links, offline cache/sync boundaries.
-- Stage 6: optional grounded AI copilot and production backend integration.
-- Stage 7: device acceptance, performance/battery/network tests, release signing and APK publication.
+## 2. Critical integration finding
 
-## Acceptance gates
-- Every stage has automated tests and a reproducible CI result.
-- No APK is called ready until the artifact exists and its package/signature are checked.
-- Physical-device driving tests are required for GPS smoothing, heading, camera, route matching, off-route recovery, and battery behaviour.
-- Production readiness additionally requires provider licensing/SLA, privacy review, secure signing, and operational monitoring.
+The stable `main` branch contains `HamedBridgeClient` and a Compose bridge command handler supporting:
+- `draw_route` / `route_preview`
+- `recenter_map`
+- `show_dashboard`
+- `fuel_estimate` (currently explicitly unsupported because settings are not configured)
 
-## Immediate next actions
-1. Inventory the old app source, tests, build configuration, and database release metadata.
-2. Retrieve and verify the original SQLite snapshot and its report from the user's Library without changing either.
-3. Create the independent Android project and CI only after dependency and database acquisition paths are confirmed.
+The app-side `fit_route` command is absent.
+
+The Build 57 candidate contains Navigation Core V3 and frame-clock camera smoothing, but its `MainActivity.kt` does not contain the ChatGPT bridge wiring or command handler found on `main`. Therefore, replacing main with Build 57 as-is would regress the working ChatGPT-to-app command path. The integration branch must restore and test that bridge before it can be considered a candidate baseline.
+
+## 3. Navigation branches and merge safety
+
+- Open PR #1 is a draft Navigation Engine V2 change.
+- Open PR #3 describes Build 55 / Navigation Core V3.
+- Open PR #4 describes Build 56 GPS jump rejection and camera changes.
+- Open PR #5 describes Build 57 continuous frame-smoothed camera.
+- PRs #3–#5 overlap in `MainActivity.kt`, `DriverCore.kt`, navigation-core/provider files, tests, and build metadata; GitHub currently reports them as not mergeable cleanly.
+- Do not merge these PRs blindly or stack their patches without source-level reconciliation.
+- Build 57 is the latest candidate by version/branch history, but it is not accepted as a baseline until the bridge regression is repaired and the integrated build passes.
+
+## 4. Existing implementation inventory
+
+- Android: Kotlin, Jetpack Compose, MapLibre, foreground location service.
+- Local data: read-only Riyadh SQLite database copied from a pinned Hamed Smart Delivery release and verified in CI.
+- Cluster discovery: local restaurant cluster ranking using mapped density, priority tiers and distance. It must not be described as live order demand.
+- Routing: current navigation candidate uses the public OSRM demo endpoint. This has no production SLA and does not guarantee complete Riyadh turn restrictions, U-turns, or legal connectivity.
+- Bridge: WebSocket client to the Render service, pairing flow and acknowledgements are present on main.
+- Tests: `DriverCoreTest`, `ClusterRankerTest`, `SmokeTest`; V3 candidate adds `NavigationCoreV3Test`.
+- CI: unit tests, debug APK build, package/signature validation, database integrity/hash checks and artifact upload.
+
+## 5. Approved product scope
+
+### Navigation and diagnostics
+1. Record every raw GPS fix and every downstream filter/map-match/arrow/camera/route decision, including tiny fluctuations and rejected points.
+2. Diagnose and fix wrong-carriageway and parallel-road snapping using direction, trajectory, confidence, road topology and legal connectivity.
+3. Add `fit_route` camera framing without changing route or driver position; suspend follow camera until explicit resume/recenter.
+4. Smart Black Box with bounded encrypted local buffering, upload/retry, privacy controls and offline-safe operation.
+5. Automatic anomaly detection and incident bundles with pre/post-event context.
+6. Map-based session replay and correlated event timeline.
+7. Evidence-based probable root-cause reports, confidence and reversible repair proposals.
+8. Diagnostic health dashboard and safe non-destructive remote test mode.
+
+### Remote-managed architecture
+- Keep a stable native Android shell for Android lifecycle, permissions, GPS foreground service, MapLibre/device integration, secure storage/networking and a constrained runtime.
+- Remotely manage versioned declarative UI, workflows, rules, preferences, data/content and compatible modules through Render.
+- Verify signatures/integrity, compatibility and schema; stage updates; activate atomically; preserve last-known-good; support staged rollout, audit and rollback.
+- Expose explicit capability APIs rather than unrestricted remote code execution.
+- Document platform boundaries: new native code, permissions, services, libraries and OS integrations may still require APK updates. Do not promise arbitrary no-reinstall updates.
+
+### Intelligence and product features
+1. Restaurant-cluster selection that transparently balances expected opportunity evidence, travel time, distance, road complexity, cluster size/variety, accessibility and data freshness.
+2. Automatic learning from app-local selections, corrections and outcomes; user can pause, resume or reset learning.
+3. Opportunity/hotspot estimates only from legitimate, available data; distinguish measured facts from predictions and never invent live order demand.
+4. Proactive navigation fault prevention.
+5. Unified control/diagnostics dashboard.
+6. Hands-free Arabic/English assistant with safe command authorization.
+7. Remotely managed modular app configuration/workflows/UI/data.
+8. Battery/network/storage/offline economy mode.
+
+### Autonomy and safety policy
+- Automatically execute low-risk, reversible actions within explicitly granted app capabilities.
+- Explain important recommendations and record evidence, confidence, policy version, action, result and rollback.
+- Require explicit user approval for sensitive/high-impact actions.
+- Never autonomously perform financial transactions, accept/cancel orders, contact third parties, share private data, change account/security settings, grant Android permissions, or install/replace native application code.
+- Learning is automatic by default and can be paused/disabled/reset; it cannot silently rewrite native code or deploy risky behavior.
+
+## 6. Phased delivery and gates
+
+### Phase 0 — Audit and baseline (current)
+- Complete repository/branch/PR/CI/source inventory.
+- Select an isolated candidate branch and preserve main.
+- Reconcile Build 57 navigation with the existing Render/ChatGPT bridge.
+- Establish baseline tests and artifact provenance.
+
+### Phase 1 — Navigation and bridge integrity
+- Restore bridge connection and existing supported commands on the V3/Build 57 navigation candidate.
+- Add `fit_route` as a camera-only action with an explicit route-overview mode and follow-resume behavior.
+- Add unit tests for route bounds/padding and camera mode transitions.
+- Preserve existing `draw_route`, `route_preview`, `recenter_map`, dashboard and acknowledgement semantics.
+- Investigate wrong-carriageway matching; add focused regression tests before modifying ranking or reroute logic.
+- Require successful CI and real-device tests before merging to main.
+
+### Phase 2 — Diagnostic event pipeline and Black Box
+- Define versioned event schema, sequence numbers and monotonic timestamps.
+- Capture every raw point and every downstream decision; mark gaps/drops explicitly.
+- Implement bounded encrypted local ring buffer, privacy filtering, batching and offline retry.
+- Keep diagnostic writes non-blocking and navigation-independent.
+
+### Phase 3 — Detection, replay and reports
+- Add anomaly detectors and pre/post-event incident bundles.
+- Build map timeline/replay, health dashboard and safe diagnostic tests.
+- Generate evidence-backed probable-cause reports and reversible repair proposals.
+
+### Phase 4 — Remote-managed runtime
+- Specify package manifest, module schema, capability API, signing, compatibility, staging, atomic activation, rollback and offline behavior.
+- Implement remote configuration/workflows first; add declarative UI only within the runtime's tested scope.
+- Publish capability matrix separating remote-only changes from APK-required changes.
+
+### Phase 5 — Intelligence and learning
+- Build explainable cluster scoring that balances opportunity evidence, time and distance.
+- Add local learning with pause/reset controls, baseline comparison and drift protection.
+- Add hotspot estimates only after legitimate data-source validation.
+
+### Phase 6 — Voice, dashboard and resource optimization
+- Add Arabic/English voice command interface and safe action policy.
+- Complete unified operations dashboard and resource economy mode.
+
+### Phase 7 — End-to-end validation and release
+- Run regression suite, offline/network-loss, storage/battery, remote rollback and permission tests.
+- Perform safe real-device road tests for GPS, parallel/divided carriageways, route overview and rerouting.
+- Verify APK package/signature and database contents; retain build artifacts and test evidence.
+- Do not label release production-ready until routing provider licensing/SLA, privacy review, secure release signing and field validation are complete.
+
+## 7. Non-negotiable quality rules
+
+- Preserve a known-good branch and work in isolated feature branches.
+- Never merge overlapping navigation PRs blindly.
+- Every phase requires automated tests and an inspectable CI run.
+- Never report a feature as implemented based only on documentation or a successful compile.
+- No live demand claims without an authorized, reliable data source.
+- Diagnostic collection must be bounded, encrypted, privacy-filtered and non-blocking.
+- Core navigation must continue safely when AI, Render, network or diagnostics are unavailable.
+- Test on a real device while stationary/safely parked; do not interact with the phone while driving.
+
+
+## 8. Implementation status — 2026-12-20
+
+This section distinguishes code present on the integration branch from verified release behavior.
+
+| Workstream | Current implementation state | Remaining gate |
+|---|---|---|
+| Build 57 + ChatGPT bridge | Bridge pairing, WebSocket, heartbeat and app command handler restored; `fit_route` added as camera-only overview. | Merge conflict reconciliation, CI on final integrated head, device/Render command round-trip. |
+| GPS Black Box | AES-GCM AndroidKeyStore encryption, bounded local file, schema version, monotonic sequence/time, raw fixes, precise filter decisions, filtered fixes, read/decrypt API, pause/reset UI. | Device test for key persistence, retention under sustained logging, storage failure behavior and export policy. |
+| Diagnostic events | Route changes with sampled geometry, navigation matches, bridge command names, camera poses, provider/runtime health. | Add missing event correlation and verify replay completeness on real sessions. |
+| Map session replay | MapLibre replay line and cursor with a timeline scrubber using recorded matched positions. | Validate long sessions, gaps, app restarts and route changes; add synchronized raw-vs-filtered comparison. |
+| GPS anomaly detection | Deterministic warnings for repeated rejects, impossible jumps, mock/invalid fixes and degraded accuracy; unit tests added. | Tune thresholds with real Riyadh GPS traces; add navigation-provider and route topology anomaly rules. |
+| Wrong-carriageway prevention | V3 route matcher has heading/continuity penalties; OSRM candidate selection now scores reliable origin heading and snapped start; origin bearing tolerance tightened. | Not a guarantee. Requires field tests on divided roads and a routing provider/road graph with reliable turn restrictions. |
+| Cluster ranking | Mapped restaurant/brand evidence balanced with a clearly labelled distance-derived urban ETA. No live demand is claimed. | Road-network travel time/complexity and genuine opportunity data remain unavailable; do not present predictions as live orders. |
+| Local learning | Bounded per-cluster aggregate counters, small score adjustment, user pause/reset controls, and remote feature disable. | Validate with usage; provide a stronger explanation/consent screen before collecting broader outcomes. |
+| Remote configuration | Render endpoint serves versioned declarative JSON signed with HMAC derived from the existing device token; Android verifies signature and compatibility, caches safely and falls back offline. | Test live device fetch and signature rejection; remote UI/workflow module runtime, staged activation and rollback are not yet implemented. No remote native code execution. |
+| Resource economy | User toggle reduces GPS and compass sampling; offline map download is Wi-Fi-only; diagnostics storage is bounded. | Battery/data measurements on target handset and offline route behavior. |
+| Voice | Existing Arabic/English TTS navigation guidance remains. | Voice input/command recognition is not implemented; it requires an explicit microphone permission decision. |
+| Release | CI run 91 and run 109 passed on earlier branch heads; later run 118 was queued at last check. | CI on the final integrated head, secure release signing, dependency/security review, real-device and road tests. |
+
+### Current hard limits
+
+- The OSRM public demo remains a best-effort routing source, not a production SLA or complete legal-road guarantee.
+- The local Riyadh database describes mapped restaurants and clusters, not live order volume.
+- Diagnostics remain local and encrypted; no location trace is uploaded automatically.
+- Remote configuration can change only declared, validated settings/feature flags. New native Android capabilities still require an APK update.
+- A successful CI build does not substitute for road testing on the user's phone.
