@@ -190,3 +190,14 @@ Remote UI package delivery is now staged and previewable; full-home replacement 
 Backend PR #1 was merged and its Render deployment `dep-dck0r3nf3r2c7395rsag` reached `live`. A follow-up backend PR for phase-aware acknowledgements is in progress and must be deployed before the new phase lifecycle can be relied upon.
 
 CI found and corrected a Compose signature ordering issue and a missing Kotlin return in staged activation. The current branch head after acknowledgement/route changes remains under CI; do not use the earlier successful builds as proof for the latest commit. Still no physical-device acceptance run, final APK release, or completion claim.
+
+
+## 11. Assistant relay and safety gates — 2026-12-20
+
+The existing GitHub Actions command relay on the gateway's `chatgpt-relay` branch is the assistant-readable command path: it posts a command to Render, polls its status, and prints the structured device result in the workflow log. The relay is compatible with the newly deployed phase-aware backend. It has not yet been tested with the Build 59 app installed on the physical phone.
+
+Remote home replacement is staged for preview and requires explicit activation. The active package is marked healthy only after its first render; an unconfirmed activation rolls back to the last known-good package or the built-in app. A rollback button and authenticated rollback command are available. Route previews now cancel when superseded, cancelled by the user, or when the app leaves the foreground; the route command completes only after navigation actually starts.
+
+Render deploy `dep-dck0um4s728c73cb8jd0` for backend commit `59588d58aa2d88ee7d0ba73dfe43f1807b323ece` reached `live`. Android build candidate is versionCode 59 / versionName 2.0.0-build59. The last successful Android run `50656371572` passed at commit `af1e8829`; later health-check/foreground-cancellation commits still require a final CI pass.
+
+Still not complete: screenshot consent/capture/private retrieval, a sandboxed native feature-module runtime, central audit storage, and physical-device acceptance testing of every new capability. Do not call the promise file complete until these are either implemented and tested or explicitly scoped out by the user.
