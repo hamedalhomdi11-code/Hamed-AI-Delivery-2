@@ -158,7 +158,7 @@ private fun RemoteRuntimeNode(
         RemoteAppRuntime.NodeType.BUTTON -> Button(
             onClick = { node.action?.let(onWorkflow) },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(node.text.orEmpty()) }
+        ) { Text(displayText) }
         RemoteAppRuntime.NodeType.MAP -> Box(
             modifier = Modifier.fillMaxWidth().height(
                 props.optInt("map_height", 240).coerceIn(120, 720).dp
