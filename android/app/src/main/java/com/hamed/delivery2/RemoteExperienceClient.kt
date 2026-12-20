@@ -146,6 +146,7 @@ object RemoteExperienceClient {
     fun markHealthy(context: Context, version: Int) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getInt(ACTIVE_VERSION, 0) != version) return
+        if (!prefs.getBoolean(ACTIVATION_IN_PROGRESS, false)) return
         val changed = prefs.edit()
             .putBoolean(ACTIVATION_IN_PROGRESS, false)
             .putBoolean(ACTIVE_HEALTHY, true)
