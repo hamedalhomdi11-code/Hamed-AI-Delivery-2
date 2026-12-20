@@ -560,7 +560,8 @@ private fun HamedDriverApp() {
                     val currentFix=DriverLocation.current ?: loc
                     val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
                     GpsBlackBox.recordNavigationEvent(context, "route_changed", JSONObject()
-                        .put("provider", bundle.roadRoute.provider).put("distance_m", bundle.roadRoute.distanceM)
+                        .put("provider", bundle.roadRoute.provider).put("reason", if(keepExistingMapState) "same_destination_recalculation" else "new_destination")
+                        .put("distance_m", bundle.roadRoute.distanceM)
                         .put("duration_s", bundle.roadRoute.durationS)
                         .put("point_count", bundle.roadRoute.points.size)
                         .put("destination_lat", destination.latitude).put("destination_lon", destination.longitude)
@@ -587,6 +588,9 @@ private fun HamedDriverApp() {
                     }
                 }
             } catch(e:Exception) {
+                GpsBlackBox.recordNavigationEvent(context, "route_calculation_failed", JSONObject()
+                    .put("destination_id", destination.id).put("message", (e.message ?: "route_error").take(160))
+                    .put("request_token", requestToken))
                 if(requestToken==routeRequestToken) error=e.message ?: "تعذر حساب المسار"
             } finally {
                 if(requestToken==routeRequestToken) busy=false
@@ -847,6 +851,10 @@ private fun HamedDriverApp() {
             if(frame.phase==NavigationPhaseV3.REROUTE_REQUIRED && !busy && now-lastRerouteAt>=5000L) {
                 lastRerouteAt=now
                 status=if(arabic) "اكتُشف الانحراف؛ يجري إنشاء مسار جديد من موقعك الحالي" else "Off route detected; recalculating from your current location"
+                GpsBlackBox.recordNavigationEvent(context, "reroute_requested", JSONObject()
+                    .put("latitude",loc.latitude).put("longitude",loc.longitude)
+                    .put("lateral_error_m",frame.lateralErrorM).put("distance_along_m",frame.distanceAlongM)
+                    .put("phase",frame.phase.name))
                 target?.let { requestRoute(it,force=true) }
             } else if(frame.phase==NavigationPhaseV3.LOCATION_UNRELIABLE) {
                 status=if(arabic) "إشارة GPS ضعيفة؛ ننتظر قراءة أدق قبل تعديل المسار" else "GPS accuracy is poor; waiting for a better fix"
