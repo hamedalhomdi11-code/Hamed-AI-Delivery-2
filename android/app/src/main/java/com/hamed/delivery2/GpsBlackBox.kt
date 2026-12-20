@@ -29,8 +29,9 @@ object GpsBlackBox {
     private const val KEY_ALIAS = "hamed_gps_blackbox_v1"
     private const val PREFS = "gps_blackbox"
     private const val FILE_NAME = "gps_flight_recorder.enc"
-    private const val MAX_BYTES = 1_572_864L
-    private const val TARGET_BYTES_AFTER_TRIM = 786_432L
+    private const val DEFAULT_MAX_BYTES = 1_572_864L
+    private const val MIN_MAX_BYTES = 262_144L
+    private const val MAX_MAX_BYTES = 8_388_608L
     private const val IV_BYTES = 12
     private val droppedEvents = AtomicLong(0L)
     private val writer = ThreadPoolExecutor(
@@ -42,6 +43,18 @@ object GpsBlackBox {
     private val sequence = AtomicLong(0L)
 
     fun droppedEventCount(): Long = droppedEvents.get()
+
+    fun retentionMegabytes(context: Context): Int {
+        val bytes=context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong("max_bytes",DEFAULT_MAX_BYTES).coerceIn(MIN_MAX_BYTES,MAX_MAX_BYTES)
+        return (bytes/(1024L*1024L)).toInt().coerceAtLeast(1)
+    }
+
+    fun setRetentionMegabytes(context: Context, megabytes: Int) {
+        val bytes=(megabytes.coerceIn(1,8)*1024L*1024L).coerceIn(MIN_MAX_BYTES,MAX_MAX_BYTES)
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong("max_bytes",bytes).apply()
+    }
 
     fun recordRawFix(context: Context, fix: Location, requestStartedAtMillis: Long) {
         val reason = when {
@@ -152,10 +165,13 @@ object GpsBlackBox {
                     val encryptedLine = encrypt(event.toString(), getOrCreateKey()) + "\n"
                 val file = File(app.filesDir, FILE_NAME)
                 file.parentFile?.mkdirs()
-                if (file.exists() && file.length() + encryptedLine.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+                val maxBytes=app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getLong("max_bytes",DEFAULT_MAX_BYTES).coerceIn(MIN_MAX_BYTES,MAX_MAX_BYTES)
+                val trimTarget=maxBytes/2L
+                if (file.exists() && file.length() + encryptedLine.toByteArray(Charsets.UTF_8).size > maxBytes) {
                     val lines = file.readLines(Charsets.UTF_8).filter { it.isNotBlank() }.toMutableList()
                     while (lines.isNotEmpty() &&
-                        lines.sumOf { it.toByteArray(Charsets.UTF_8).size + 1L } > TARGET_BYTES_AFTER_TRIM
+                        lines.sumOf { it.toByteArray(Charsets.UTF_8).size + 1L } > trimTarget
                     ) lines.removeAt(0)
                     file.writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"), Charsets.UTF_8)
                 }
