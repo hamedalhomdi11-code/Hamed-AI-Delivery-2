@@ -62,6 +62,29 @@ object RemoteAppRuntime {
         "experience.rollback" to CapabilitySpec(emptySet())
     )
 
+    fun parseWorkflowSteps(stepsJson: JSONArray): Result<List<WorkflowStep>> = runCatching {
+        require(stepsJson.length() in 1..MAX_WORKFLOW_STEPS) { "Workflow must contain 1..$MAX_WORKFLOW_STEPS steps" }
+        (0 until stepsJson.length()).map { index ->
+            val step = stepsJson.getJSONObject(index)
+            val capability = step.getString("capability")
+            val spec = capabilityArguments[capability] ?: error("Unknown capability: $capability")
+            val args = step.optJSONObject("arguments") ?: JSONObject()
+            val argKeys = args.keys().asSequence().toSet()
+            require(argKeys.all { it in spec.allowed }) { "Unsupported arguments for $capability" }
+            require(spec.required.all { args.has(it) && args.optString(it).isNotBlank() }) {
+                "Missing required arguments for $capability"
+            }
+            require(argKeys.all { key -> args.optString(key).length <= 160 }) {
+                "Invalid capability argument"
+            }
+            if (capability == "map.set_zoom") {
+                val zoom = args.optDouble("zoom", Double.NaN)
+                require(zoom.isFinite() && zoom in 3.0..20.5) { "Map zoom must be between 3 and 20.5" }
+            }
+            WorkflowStep(capability, JSONObject(args.toString()))
+        }
+    }
+
     fun parse(packageJson: JSONObject, digest: String): Result<ScreenPackage> = runCatching {
         require(packageJson.optInt("runtime_schema", -1) == SCHEMA_VERSION) { "Unsupported runtime schema" }
         val version = packageJson.optInt("version", -1)
@@ -90,25 +113,7 @@ object RemoteAppRuntime {
             require(validId(id)) { "Invalid workflow id" }
             val stepsJson = workflowObject.getJSONArray(id)
             require(stepsJson.length() in 1..MAX_WORKFLOW_STEPS) { "Invalid workflow step count" }
-            val steps = (0 until stepsJson.length()).map { index ->
-                val step = stepsJson.getJSONObject(index)
-                val capability = step.getString("capability")
-                val spec = capabilityArguments[capability] ?: error("Unknown capability: $capability")
-                val args = step.optJSONObject("arguments") ?: JSONObject()
-                val argKeys = args.keys().asSequence().toSet()
-                require(argKeys.all { it in spec.allowed }) { "Unsupported arguments for $capability" }
-                require(spec.required.all { args.has(it) && args.optString(it).isNotBlank() }) {
-                    "Missing required arguments for $capability"
-                }
-                require(argKeys.all { key -> args.optString(key).length <= 160 }) {
-                    "Invalid capability argument"
-                }
-                if (capability == "map.set_zoom") {
-                    val zoom = args.optDouble("zoom", Double.NaN)
-                    require(zoom.isFinite() && zoom in 3.0..20.5) { "Map zoom must be between 3 and 20.5" }
-                }
-                WorkflowStep(capability, JSONObject(args.toString()))
-            }
+            val steps = parseWorkflowSteps(stepsJson).getOrThrow()
             workflows[id] = steps
         }
         validateActions(screens.values, workflows)
