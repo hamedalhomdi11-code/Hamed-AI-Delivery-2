@@ -75,7 +75,7 @@ fun RemoteAppRuntimeHost(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(currentScreen, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(screen?.text ?: currentScreen, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (isStaged) Button(onClick = onActivate) { Text("تفعيل") }
                 if (!isStaged && canRollback) OutlinedButton(onClick = onRollback) { Text("استرجاع") }
                 OutlinedButton(onClick = onClose) { Text("إغلاق") }
