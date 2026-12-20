@@ -1025,6 +1025,16 @@ private fun HamedDriverApp() {
                                 Text(if(arabic) "تصفير التعلم" else "Reset learning")
                             }
                         }
+                        val latestAnomaly=diagnosticEvents.lastOrNull { it.optString("type")=="gps_anomaly" }
+                        val latestAdvice=latestAnomaly?.optJSONObject("details")?.optString("code")?.let { GpsDiagnosticAdvisor.advice(it) }
+                        if(latestAdvice!=null) Surface(color=Night.copy(alpha=.65f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                Text((if(arabic) "اقتراح تشخيصي · " else "Diagnostic suggestion · ")+latestAdvice.title,color=Cyan,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                                Text(latestAdvice.action,color=White,fontSize=10.sp)
+                                Text((if(arabic) "الثقة " else "Confidence ")+String.format(Locale.US,"%.0f%%",latestAdvice.confidence*100)+(if(latestAdvice.reversible) (if(arabic) " · قابل للتراجع" else " · reversible") else ""),
+                                    color=Soft,fontSize=9.sp)
+                            }
+                        }
                         val counts=diagnosticEvents.groupingBy { it.optString("type","unknown") }.eachCount()
                         Text(if(arabic) "ملخص الأحداث: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" }
                             else "Event summary: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" },
@@ -1034,7 +1044,12 @@ private fun HamedDriverApp() {
                                 Surface(color=Night.copy(alpha=.55f),shape=RoundedCornerShape(10.dp)) {
                                     Column(Modifier.fillMaxWidth().padding(9.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                                         Text("${event.optString("type")}  #${event.optLong("sequence")}",color=White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
-                                        Text(event.optString("reason",event.optJSONObject("details")?.optString("event").orEmpty()),color=Soft,fontSize=10.sp,maxLines=2)
+                                        val details=event.optJSONObject("details")
+                                        val detail=event.optString("reason").takeIf { it.isNotBlank() }
+                                            ?: details?.optString("detail")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("code")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("event").orEmpty()
+                                        Text(detail,color=Soft,fontSize=10.sp,maxLines=2)
                                         Text(event.optLong("event_time_ms").let { if(it>0) java.text.DateFormat.getTimeInstance().format(java.util.Date(it)) else "" },color=Soft.copy(alpha=.7f),fontSize=9.sp)
                                     }
                                 }
