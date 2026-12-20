@@ -88,8 +88,11 @@ jobs:
           test "${#apks[@]}" -gt 0
           mkdir -p release-output
           for apk in "${apks[@]}"; do
-            aapt_bin="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
-            test -n "$aapt_bin" && test -x "$aapt_bin"
+            build_tools_dir="$(dirname "$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)")"
+            aapt_bin="$build_tools_dir/aapt"
+            apksigner_bin="$build_tools_dir/apksigner"
+            test -x "$aapt_bin"
+            test -x "$apksigner_bin"
             badging="$("$aapt_bin" dump badging "$apk")"
             export APK_BADGING="$badging"
             python - <<'PY'
@@ -103,8 +106,9 @@ jobs:
           assert name == "2.0.0", name
           print({"package":package,"versionCode":code,"versionName":name})
           PY
-            apksigner verify --verbose --print-certs "$apk"
-            apksigner verify --print-certs "$apk" | grep -q "Signer #1 certificate SHA-256 digest"
+            signature_report="$("$apksigner_bin" verify --verbose --print-certs "$apk")"
+            printf '%s\\n' "$signature_report"
+            printf '%s\\n' "$signature_report" | grep -qi "Signer #1 certificate SHA-256 digest: 7dd1a8e93f5a38cd7a62adc9ff88c5d6e6b4a34b94f2aa11e1e3abd038c2e585"
             python - "$apk" <<'PY'
           import hashlib, sqlite3, sys, tempfile, zipfile
           apk=sys.argv[1]
