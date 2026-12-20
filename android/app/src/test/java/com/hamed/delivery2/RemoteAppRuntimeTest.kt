@@ -58,6 +58,13 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
     }
 
+    @Test fun rejectsNavigationToUndeclaredScreen() {
+        val json = validPackage()
+        json.getJSONObject("workflows").getJSONArray("open_map").getJSONObject(0)
+            .getJSONObject("arguments").put("screen_id", "not-declared")
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
+    }
+
     @Test fun rejectsOutOfRangeMapZoom() {
         val json = validPackage()
         json.getJSONObject("workflows").put("open_map", JSONArray().put(
