@@ -619,6 +619,13 @@ private fun HamedDriverApp() {
         }
     }
     fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false,autoStartAfterPreview:Boolean=false,bridgeCommandId:String?=null) {
+        pendingAutoStartCommandId?.let { pendingId ->
+            if(pendingId!=bridgeCommandId) {
+                HamedBridgeClient.acknowledgeResult(pendingId,false,JSONObject()
+                    .put("status","superseded").put("reason","A different route request replaced the pending overview"))
+                pendingAutoStartCommandId=null
+            }
+        }
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
         if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
