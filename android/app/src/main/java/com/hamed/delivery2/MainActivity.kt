@@ -415,6 +415,61 @@ private fun HamedDriverApp() {
             }
             "show_dashboard" -> showPlaces=true
             "diagnostic_self_check" -> runSafeDiagnosticSelfCheck()
+            "refresh_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    HamedBridgeClient.acknowledgeResult(commandId,fetched!=null,JSONObject()
+                        .put("status",if(fetched!=null) "staged" else "no_new_package")
+                        .put("staged_version",stagedRemoteExperience?.version ?: 0)
+                        .put("active_version",remoteExperience?.version ?: 0))
+                }
+            }
+            "preview_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    val candidate=stagedRemoteExperience ?: remoteExperience
+                    if(candidate!=null) {
+                        showRemoteExperiencePreview=true
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","preview_opened").put("package_version",candidate.version)
+                            .put("is_staged",stagedRemoteExperience!=null))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_package_available"))
+                }
+            }
+            "activate_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    var candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    if(candidate==null) {
+                        withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                        candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    }
+                    val activated=if(candidate!=null) withContext(Dispatchers.IO) {
+                        RemoteExperienceClient.activateStaged(context,token)
+                    } else null
+                    if(activated!=null) {
+                        remoteExperience=activated
+                        stagedRemoteExperience=null
+                        remoteExperienceActive=activated.replaceHome
+                        showRemoteExperiencePreview=false
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","activated").put("package_version",activated.version)
+                            .put("replaces_home",activated.replaceHome)
+                            .put("rollback_available",RemoteExperienceClient.hasRollback(context)))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","activation_failed_or_no_staged_package"))
+                }
+            }
             "rollback_remote_experience" -> {
                 val token=bridgeToken
                 if(token.isNullOrBlank()) status=if(arabic) "تعذر استعادة الواجهة: التطبيق غير مقترن" else "Cannot roll back: device is not paired"
