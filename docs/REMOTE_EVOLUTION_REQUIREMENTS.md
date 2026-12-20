@@ -486,3 +486,36 @@ This is an implementation record, not a completion claim.
 - Screenshot capture/upload/retrieval and the assistant-readable private artifact path remain unimplemented.
 - The capability registry is deployed, but there is still no dedicated connected ChatGPT tool that securely invokes the Render command API and reads results. The registry/API should not be mistaken for that missing tool integration.
 - No physical phone end-to-end acceptance test has yet been run for the new remote package, timer, precise location, diagnostics, zoom, route overview, or phased acknowledgements.
+
+
+## Implementation progress update — assistant relay, rollback health, and route cancellation
+
+### Assistant-readable device command path verified in repository
+
+- The existing `hamed-maps-gateway` branch `chatgpt-relay` contains `.github/workflows/hamed-device-relay.yml`.
+- That workflow uses the repository secret `CHATGPT_API_TOKEN` (the secret value is not read or exposed), posts `bridge-command.json` to the Render `/v1/commands` endpoint, polls `/v1/commands/{id}`, and prints the final structured result as `DEVICE_ACK` in GitHub Actions logs.
+- This is an assistant-readable command/result path through the connected GitHub workflow tools; a separate direct Render HTTP connector is not required for the existing relay workflow.
+- The relay polls until `completed` or `failed`, so the newly deployed accepted/overview/completed phases remain pending until a terminal acknowledgement.
+- The relay path has not yet been exercised against the new Build 59 Android code on the physical phone. It can be used for location, time, diagnostics, timer, zoom, rollback, and route commands after the matching APK is installed and paired.
+
+### Additional safety and lifecycle work on the Android branch
+
+- Full-home remote UI activation now has a health gate. The host waits for a successful initial render before marking activation healthy; if the app restarts while activation is still unconfirmed, it restores the previous known-good package, or falls back to the built-in app if no prior package exists.
+- The user can restore the previous known-good package from the active remote UI, and the paired bridge can request the same safe rollback.
+- Remote UI now supports additional safe layout components: badges, metrics, progress bars, dividers, and bounded spacing/padding controls.
+- A pending automatic route transition is cancelled when the user cancels the preview, a newer route request supersedes it, or the app leaves the foreground. Manual start is correlated to the same command ID and reports actual navigation start.
+- The Android candidate version was advanced to `versionCode 59`, `versionName 2.0.0-build59`.
+
+### Engineering failure 6 — metric test used the navigation target field
+
+- **Actual:** run `50656344744` failed one test (`acceptsSafeProgressAndMetricComponents`) while validating the new metric component.
+- **Cause:** the first test placed the metric display string in `target`, but the policy correctly reserves `target` for navigation and rejects non-button navigation targets.
+- **Fix:** introduced a separate bounded `value_text` field for metric display values and updated the renderer and test.
+- **Verification:** run `50656371572` at commit `af1e8829` passed. The later health-check and foreground-cancellation commits still require their own final CI run.
+
+### Updated remaining gaps
+
+- Screenshot capture/upload/retrieval with explicit consent, privacy indicator, retention/deletion controls, and an assistant-readable private artifact is still not implemented.
+- The remote host remains a declarative UI renderer plus precompiled capabilities, not a sandboxed native feature-module runtime. It cannot safely download and execute arbitrary new Android code.
+- The assistant relay exists, but it still needs a physical Build 59 end-to-end test for each new device action and structured result.
+- The local audit log is bounded and device-local; central tamper-evident audit storage is not implemented.
