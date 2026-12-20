@@ -1882,7 +1882,21 @@ private fun HamedDriverApp() {
                             }
                         }
                     },
-                    onClose={ remoteExperienceActive=false }
+                    onClose={ remoteExperienceActive=false },
+                    canRollback=RemoteAppRuntimeClient.hasRollback(context),
+                    onRollback={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank()) scope.launch {
+                            val restored=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                            val restoredExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                            if(restored!=null) remoteRuntimeExperience=restored
+                            if(restoredExperience!=null) {
+                                remoteExperience=restoredExperience
+                                remoteExperienceActive=restoredExperience.replaceHome
+                            }
+                        }
+                    },
+                    onHealthy={ remoteRuntimeExperience?.let { RemoteAppRuntimeClient.markHealthy(context,it.version) } }
                 )
             } else if(remoteExperienceActive && remoteExperience!=null) {
                 RemoteExperienceHost(
