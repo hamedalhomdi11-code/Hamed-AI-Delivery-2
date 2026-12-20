@@ -33,6 +33,7 @@ class LocationTrackingService : Service() {
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
     private val gpsFilter = GpsMotionFilter()
+    private val gpsAnomalyDetector = GpsAnomalyDetector()
     private var requestStartedAtMillis = 0L
     private var sensorManager: SensorManager? = null
     private var rotationSensor: Sensor? = null
@@ -122,10 +123,14 @@ class LocationTrackingService : Service() {
                 GpsBlackBox.recordRawFix(this@LocationTrackingService, location, requestStartedAtMillis)
                 if (location.time < requestStartedAtMillis) {
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "stale_before_session")
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "stale_before_session", System.currentTimeMillis(),
+                        if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
                 if (location.isFromMockProvider) {
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "mock_provider")
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "mock_provider", System.currentTimeMillis(),
+                        if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
                 val rawAccuracy = if (location.hasAccuracy()) location.accuracy else 999f
@@ -142,9 +147,12 @@ class LocationTrackingService : Service() {
                         else -> gpsFilter.lastRejectionReason()
                     }
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, reason)
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, reason, System.currentTimeMillis(),
+                        if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
                 GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, true, "accepted_by_motion_filter")
+                recordGpsAnomaly(gpsAnomalyDetector.observe(true, "accepted", System.currentTimeMillis(), filtered.accuracy))
                 GpsBlackBox.recordFilteredFix(this@LocationTrackingService, filtered.timeMillis, filtered.latitude,
                     filtered.longitude, filtered.accuracy, filtered.speed, filtered.bearing)
                 prefs.edit()
@@ -187,6 +195,16 @@ class LocationTrackingService : Service() {
             prefs.edit().putBoolean("tracking_active", false).putString("location_error", "LOCATION_PERMISSION_DENIED").apply()
             stopSelf()
         }
+    }
+
+    private fun recordGpsAnomaly(anomaly: GpsAnomaly?) {
+        if (anomaly == null) return
+        GpsBlackBox.recordNavigationEvent(this, "gps_anomaly", org.json.JSONObject()
+            .put("code", anomaly.code).put("severity", anomaly.severity)
+            .put("consecutive_rejected", anomaly.consecutiveRejected)
+            .put("event_time_ms", anomaly.eventTimeMillis)
+            .put("accuracy_m", anomaly.accuracyMeters ?: org.json.JSONObject.NULL)
+            .put("detail", anomaly.detail))
     }
 
     private fun createNotificationChannel() {
