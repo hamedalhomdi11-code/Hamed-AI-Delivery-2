@@ -1137,6 +1137,7 @@ private fun HamedDriverApp() {
                             LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 items(clusters.filter { search.isBlank() || it.places.any { p -> p.name.contains(search,true) } || it.label.contains(search,true) || it.neighborhood.contains(search,true) },key={it.id}) { c ->
                                     ClusterRow(c,DriverLocation.current?.let { ClusterEngine.distance(it.latitude,it.longitude,c.latitude,c.longitude) } ?: 0.0,arabic,onClick={
+                                        ClusterLearningStore.recordSelection(c.id)
                                         target=c;targetArrivalAt=0L;showPlaces=false
                                         map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(c.latitude,c.longitude),15.0))
                                         if(DriverLocation.current!=null) requestRoute(c)
