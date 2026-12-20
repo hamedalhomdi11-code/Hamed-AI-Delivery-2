@@ -581,7 +581,7 @@ private fun HamedDriverApp() {
         scope.launch {
             try {
                 val bundle=RiyadhRoutingProviderV3.buildRoute(
-                    loc.toNavigationFixV3(),GeoPointV3(destination.latitude,destination.longitude),english=!arabic
+                    loc.toNavigationFixV3(),GeoPointV3(destination.latitude,destination.longitude),english=!arabic,economyMode=prefs.getBoolean("economy_mode",false)
                 )
                 if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
                     val currentFix=DriverLocation.current ?: loc
@@ -697,7 +697,7 @@ private fun HamedDriverApp() {
             else -> HamedBridgeClient.acknowledge(commandId,false,"Unsupported command")
         }
     })
-    LaunchedEffect(bridgeToken) {
+    LaunchedEffect(bridgeToken,economyMode) {
         val token=bridgeToken
         if(token.isNullOrBlank()) {
             remoteConfig=null
@@ -712,7 +712,7 @@ private fun HamedDriverApp() {
                 remoteConfig=fresh
                 remoteConfigVerified=true
             }
-            kotlinx.coroutines.delay(15*60*1000L)
+            kotlinx.coroutines.delay(if(economyMode) 60*60*1000L else 15*60*1000L)
         }
     }
     DisposableEffect(bridgeToken) {
