@@ -83,6 +83,19 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
     }
 
+    @Test fun rejectsUnsafeMapAndProgressStyleValues() {
+        val badZoom = validPackage()
+        badZoom.getJSONArray("screens").getJSONObject(0)
+            .put("properties", JSONObject().put("map_zoom", 99))
+        assertTrue(RemoteAppRuntime.parse(badZoom, "digest").isFailure)
+
+        val badProgress = validPackage()
+        badProgress.getJSONArray("screens").getJSONObject(0).getJSONArray("children")
+            .put(JSONObject().put("type", "progress").put("id", "bad-progress")
+                .put("properties", JSONObject().put("value", 4.0)))
+        assertTrue(RemoteAppRuntime.parse(badProgress, "digest").isFailure)
+    }
+
     @Test fun rejectsOutOfRangeMapZoom() {
         val json = validPackage()
         json.getJSONObject("workflows").put("open_map", JSONArray().put(
