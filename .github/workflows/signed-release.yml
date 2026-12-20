@@ -84,6 +84,8 @@ jobs:
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeClient.kt
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteClusterRanking.kt
           grep -q 'RemoteClusterRanking.rank' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"navigation.preview_selected"' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q '"navigation.start_selected"' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
           grep -q '"local_preference"' android/app/src/main/java/com/hamed/delivery2/RemoteRuleEngine.kt
           grep -q 'runCatching { CourierRules.applyRemoteRankingConfig' android/app/src/main/java/com/hamed/delivery2/RemoteConfigClient.kt
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
