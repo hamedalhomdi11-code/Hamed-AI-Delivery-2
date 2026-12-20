@@ -19,7 +19,7 @@ internal fun remoteConfigPollIntervalMillis(economyMode:Boolean):Long =
 data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
 
 object RemoteWorkflowPolicy {
-    private val allowedActions=setOf("fit_route","recenter_map","zoom_in","zoom_out","show_dashboard","diagnostic_self_check")
+    private val allowedActions=setOf("fit_route","recenter_map","zoom_in","zoom_out","show_dashboard","diagnostic_self_check","get_device_location","get_device_time","get_device_diagnostics")
     fun validate(rows:List<Map<String,String>>):List<RemoteWorkflow> {
         val seen=mutableSetOf<String>()
         return rows.take(8).mapNotNull { row ->
