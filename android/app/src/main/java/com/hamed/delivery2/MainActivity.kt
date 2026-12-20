@@ -712,7 +712,7 @@ private fun HamedDriverApp() {
                 remoteConfig=fresh
                 remoteConfigVerified=true
             }
-            kotlinx.coroutines.delay(if(economyMode) 60*60*1000L else 15*60*1000L)
+            kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
     DisposableEffect(bridgeToken) {
