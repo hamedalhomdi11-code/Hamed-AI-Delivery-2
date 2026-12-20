@@ -257,6 +257,9 @@ private fun HamedDriverApp() {
     var diagnosticsLoading by remember { mutableStateOf(false) }
     var diagnosticsPaused by remember { mutableStateOf(GpsBlackBox.isPaused(context)) }
     var confirmDiagnosticReset by remember { mutableStateOf(false) }
+    var replayPoints by remember { mutableStateOf(emptyList<Pair<Double,Double>>()) }
+    var replayIndex by remember { mutableIntStateOf(0) }
+    var showReplayControls by remember { mutableStateOf(false) }
     fun refreshDiagnostics() {
         scope.launch {
             diagnosticsLoading=true
@@ -299,6 +302,7 @@ private fun HamedDriverApp() {
     val latestMap by rememberUpdatedState(map)
     val latestFollowMe by rememberUpdatedState(followMe)
     val latestNavigationActive by rememberUpdatedState(workActive || orderActive || externalNavigationActive)
+    val latestReplayPoints by rememberUpdatedState(replayPoints)
     var routeGeometryFrame by remember { mutableIntStateOf(0) }
     var routeUiDistance by remember(routeGeneration) { mutableFloatStateOf(0f) }
     val animatedRouteDistance=routeUiDistance
@@ -779,6 +783,9 @@ private fun HamedDriverApp() {
         }
         target?.let { active -> if((workActive && !orderActive || externalNavigationActive) && route==null && !busy && DriverLocation.tracking) requestRoute(active) }
     }
+    LaunchedEffect(replayPoints,replayIndex,map,mapStyleDarkMode) {
+        map?.let { activeMap -> if(replayPoints.size>1) updateReplaySources(activeMap,replayPoints,replayIndex) }
+    }
     DisposableEffect(map) {
         val activeMap=map
         val gestureListener=MapLibreMap.OnCameraMoveStartedListener { reason ->
@@ -868,6 +875,24 @@ private fun HamedDriverApp() {
                             }
                         }
                     }
+                    if(showReplayControls && replayPoints.size>1) Surface(
+                        color=Deep.copy(alpha=.96f),shape=RoundedCornerShape(16.dp),
+                        modifier=Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max=300.dp)
+                    ) {
+                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Text(if(arabic) "إعادة تشغيل جلسة GPS" else "GPS session replay",color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                            Text("${replayIndex+1} / ${replayPoints.size}",color=White,fontSize=10.sp)
+                            Slider(value=replayIndex.toFloat(),onValueChange={replayIndex=it.toInt().coerceIn(0,replayPoints.lastIndex)},
+                                valueRange=0f..replayPoints.lastIndex.toFloat(),steps=(replayPoints.size-2).coerceAtLeast(0))
+                            TextButton(onClick={
+                                showReplayControls=false
+                                replayPoints=emptyList()
+                                map?.style?.getSourceAs<GeoJsonSource>("hamed-replay")?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+                                map?.style?.getSourceAs<GeoJsonSource>("hamed-replay-cursor")?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+                                followMe=true
+                            }) { Text(if(arabic) "إنهاء إعادة العرض" else "Exit replay") }
+                        }
+                    }
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(offlineStatus.isNotBlank()) Surface(color=Deep.copy(alpha=.94f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) { Text(offlineStatus,color=if(offlineBusy)Cyan else Lime,fontSize=10.sp,modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp)) }
                         if(pendingExternalDestination!=null) Surface(color=Deep.copy(alpha=.97f),shape=RoundedCornerShape(18.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.7f)),shadowElevation=12.dp) {
@@ -952,7 +977,7 @@ private fun HamedDriverApp() {
                             else "Event summary: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" },
                             color=Cyan,fontSize=10.sp)
                         LazyColumn(Modifier.weight(1f,true),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            items(diagnosticEvents.takeLast(30).asReversed(),key={it.optLong("sequence")}) { event ->
+                            items(diagnosticEvents.takeLast(30).asReversed(),key={it.optString("session")+"-"+it.optLong("sequence")}) { event ->
                                 Surface(color=Night.copy(alpha=.55f),shape=RoundedCornerShape(10.dp)) {
                                     Column(Modifier.fillMaxWidth().padding(9.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                                         Text("${event.optString("type")}  #${event.optLong("sequence")}",color=White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
@@ -963,6 +988,28 @@ private fun HamedDriverApp() {
                             }
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            Button(onClick={
+                                val points=diagnosticEvents.filter { it.optString("type")=="navigation_match" }
+                                    .mapNotNull { event ->
+                                        val d=event.optJSONObject("details") ?: return@mapNotNull null
+                                        val lat=d.optDouble("matched_lat",Double.NaN)
+                                        val lon=d.optDouble("matched_lon",Double.NaN)
+                                        if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                    }
+                                if(points.size>=2) {
+                                    replayPoints=points
+                                    replayIndex=points.lastIndex
+                                    showReplayControls=true
+                                    showDiagnostics=false
+                                    followMe=false
+                                    val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b ->
+                                        points.forEach { b.include(LatLng(it.first,it.second)) }
+                                    }.build()
+                                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                }
+                            },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="navigation_match" }>=2) {
+                                Text(if(arabic) "إعادة عرض المسار" else "Replay on map")
+                            }
                             OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
                                 Text(if(arabic) "مسح السجلات" else "Erase logs")
                             }
@@ -1329,6 +1376,8 @@ private fun addMapLayers(style:Style) {
     style.addSource(GeoJsonSource("hamed-alternatives",empty))
     style.addSource(GeoJsonSource("hamed-destination-approach",empty))
     style.addSource(GeoJsonSource("hamed-maneuvers",empty))
+    style.addSource(GeoJsonSource("hamed-replay",empty))
+    style.addSource(GeoJsonSource("hamed-replay-cursor",empty))
     style.addLayer(CircleLayer("hamed-cluster-glow","hamed-clusters").withProperties(circleRadius(17f),circleColor("#18E6FF"),circleOpacity(.22f)))
     style.addLayer(CircleLayer("hamed-cluster-dot","hamed-clusters").withProperties(circleRadius(7f),circleColor("#087BFF"),circleStrokeColor("#FFFFFF"),circleStrokeWidth(2f)))
     style.addLayer(LineLayer("hamed-route-alternatives","hamed-alternatives").withProperties(lineColor("#AAB8CF"),lineWidth(4f),lineCap("round"),lineJoin("round"),org.maplibre.android.style.layers.PropertyFactory.lineOpacity(0.38f)))
@@ -1336,6 +1385,8 @@ private fun addMapLayers(style:Style) {
     style.addLayer(LineLayer("hamed-destination-approach","hamed-destination-approach").withProperties(lineColor("#FF3755"),lineWidth(3.5f),lineCap("round"),lineJoin("round")))
     style.addLayer(SymbolLayer("hamed-maneuver-arrows","hamed-maneuvers").withProperties(iconImage("hamed-driver-arrow"),iconSize(0.30f),iconRotate(Expression.get("bearing")),iconRotationAlignment("map"),iconAllowOverlap(true),iconIgnorePlacement(true)))
     style.addLayer(LineLayer("hamed-route-done","hamed-done").withProperties(lineColor("#18E6FF"),lineWidth(6f),lineCap("round"),lineJoin("round")))
+    style.addLayer(LineLayer("hamed-replay-line","hamed-replay").withProperties(lineColor("#FFB547"),lineWidth(5f),lineCap("round"),lineJoin("round")))
+    style.addLayer(CircleLayer("hamed-replay-cursor-dot","hamed-replay-cursor").withProperties(circleRadius(8f),circleColor("#FF3755"),circleStrokeColor("#FFFFFF"),circleStrokeWidth(2f)))
     style.addLayer(CircleLayer("hamed-user-halo","hamed-user").withProperties(circleRadius(15f),circleColor("#18E6FF"),circleOpacity(.22f)))
     style.addLayer(SymbolLayer("hamed-user-arrow","hamed-user").withProperties(
         iconImage("hamed-driver-arrow"),iconSize(0.62f),
@@ -1346,6 +1397,28 @@ private fun addMapLayers(style:Style) {
         iconImage("hamed-destination-pin"),iconSize(0.78f),iconAnchor("bottom"),
         iconAllowOverlap(true),iconIgnorePlacement(true)
     ))
+}
+
+
+private fun updateReplaySources(map:MapLibreMap,points:List<Pair<Double,Double>>,cursorIndex:Int) {
+    val safe=points.filter { it.first.isFinite() && it.second.isFinite() && it.first in -90.0..90.0 && it.second in -180.0..180.0 }
+    val features=JSONArray()
+    if(safe.size>=2) {
+        val coordinates=JSONArray()
+        safe.forEach { coordinates.put(JSONArray().put(it.second).put(it.first)) }
+        features.put(JSONObject().put("type","Feature")
+            .put("geometry",JSONObject().put("type","LineString").put("coordinates",coordinates))
+            .put("properties",JSONObject()))
+    }
+    map.style?.getSourceAs<GeoJsonSource>("hamed-replay")?.setGeoJson(
+        JSONObject().put("type","FeatureCollection").put("features",features).toString())
+    val cursor=safe.getOrNull(cursorIndex.coerceIn(0,(safe.size-1).coerceAtLeast(0)))
+    val cursorFeatures=JSONArray()
+    if(cursor!=null) cursorFeatures.put(JSONObject().put("type","Feature")
+        .put("geometry",JSONObject().put("type","Point").put("coordinates",JSONArray().put(cursor.second).put(cursor.first)))
+        .put("properties",JSONObject()))
+    map.style?.getSourceAs<GeoJsonSource>("hamed-replay-cursor")?.setGeoJson(
+        JSONObject().put("type","FeatureCollection").put("features",cursorFeatures).toString())
 }
 
 private fun updateClusterSource(map:MapLibreMap,clusters:List<RestaurantCluster>,location:Location?,radiusMeters:Double=3000.0) {
