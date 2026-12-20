@@ -422,8 +422,10 @@ private fun HamedDriverApp() {
                 if(token.isNullOrBlank()) status=if(arabic) "تعذر استعادة الواجهة: التطبيق غير مقترن" else "Cannot roll back: device is not paired"
                 else scope.launch {
                     val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
                     if(restored!=null) {
                         remoteExperience=restored
+                        remoteRuntimeExperience=restoredRuntime
                         remoteExperienceActive=restored.replaceHome
                         status=if(arabic) "تمت استعادة الواجهة السابقة" else "Previous remote experience restored"
                     } else status=if(arabic) "لا توجد نسخة سابقة للاستعادة" else "No previous experience is available"
@@ -982,8 +984,11 @@ private fun HamedDriverApp() {
                     .put("remote_config_verified",remoteConfigVerified)
                     .put("active_package_version",active?.version ?: 0)
                     .put("staged_package_version",staged?.version ?: 0)
+                    .put("runtime_active_package_version",remoteRuntimeExperience?.version ?: 0)
+                    .put("runtime_staged_package_version",stagedRemoteRuntimeExperience?.version ?: 0)
                     .put("experience_active",remoteExperienceActive)
                     .put("rollback_available",RemoteExperienceClient.hasRollback(context))
+                    .put("runtime_rollback_available",RemoteAppRuntimeClient.hasRollback(context))
                     .put("declarative_ui_runtime",true)
                     .put("remote_runtime_schema",RemoteAppRuntime.SCHEMA_VERSION)
                     .put("remote_workflow_execution",true)
@@ -1243,7 +1248,7 @@ private fun HamedDriverApp() {
     }
     LaunchedEffect(bridgeToken,economyMode) {
         val token=bridgeToken
-        if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
+        if(token.isNullOrBlank()) { remoteExperience=null; stagedRemoteExperience=null; remoteRuntimeExperience=null; stagedRemoteRuntimeExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
         remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
         stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
         remoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.cached(context,token) }
