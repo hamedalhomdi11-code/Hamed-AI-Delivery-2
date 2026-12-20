@@ -306,6 +306,7 @@ private fun HamedDriverApp() {
     var lastRerouteAt by remember { mutableLongStateOf(0L) }
     var offRouteCount by remember { mutableIntStateOf(0) }
     var routeRequestToken by remember { mutableIntStateOf(0) }
+    var pendingAutoStartCommandId by remember { mutableStateOf<String?>(null) }
     var spokenInstructionIndex by remember { mutableIntStateOf(-1) }
     var speechEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     var speechReady by remember { mutableStateOf(false) }
@@ -674,9 +675,12 @@ private fun HamedDriverApp() {
                         }
                         if(!overviewShown) {
                             status=if(arabic) "تعذر عرض نظرة المسار الكاملة على الخريطة" else "Could not display the full-route overview"
-                            if(!bridgeCommandId.isNullOrBlank()) HamedBridgeClient.acknowledgeResult(
-                                bridgeCommandId,false,JSONObject().put("status","failed").put("reason","Map unavailable or route bounds invalid")
-                            )
+                            if(!bridgeCommandId.isNullOrBlank()) {
+                                HamedBridgeClient.acknowledgeResult(
+                                    bridgeCommandId,false,JSONObject().put("status","failed").put("reason","Map unavailable or route bounds invalid")
+                                )
+                                if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                            }
                         } else if(autoStartAfterPreview && !bridgeCommandId.isNullOrBlank()) {
                             HamedBridgeClient.acknowledgePhase(
                                 bridgeCommandId,"overview",true,JSONObject().put("message","Full route overview displayed")
@@ -705,7 +709,9 @@ private fun HamedDriverApp() {
                                 spokenInstructionIndex=-1
                                 status=if(arabic) "بدأت الملاحة بعد معاينة المسار" else "Navigation started after route overview"
                                 if(!bridgeCommandId.isNullOrBlank()) {
-                                    HamedBridgeClient.acknowledge(bridgeCommandId,true,"Navigation started after full-route overview")
+                                    HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                                        .put("status","navigation_started").put("message","Navigation started after full-route overview"))
+                                    if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
                                 }
                             }
                         }
@@ -740,6 +746,11 @@ private fun HamedDriverApp() {
                     } else {
                         if(bundle.alternatives.isNotEmpty()) "V3 route calculated · alternatives: ${bundle.alternatives.size}" else "V3 route calculated"
                     }
+                    if(!bridgeCommandId.isNullOrBlank()) {
+                        HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                            .put("status","navigation_started").put("message","Navigation started"))
+                        if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                    }
                     }
                 }
             } catch(e:Exception) {
@@ -751,6 +762,7 @@ private fun HamedDriverApp() {
                     error=e.message ?: "تعذر حساب المسار"
                     if(!bridgeCommandId.isNullOrBlank()) {
                         HamedBridgeClient.acknowledge(bridgeCommandId,false,"Route calculation failed: ${(e.message ?: "unknown").take(120)}")
+                        if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
                     }
                 }
             } finally {
@@ -866,6 +878,11 @@ private fun HamedDriverApp() {
                     routeRequestToken+=1;busy=false;target=destination;targetArrivalAt=0L
                     val previewOnly=true
                     val autoStartAfterPreview=action=="draw_route"
+                    pendingAutoStartCommandId?.let { previousId ->
+                        if(previousId!=commandId) HamedBridgeClient.acknowledgeResult(previousId,false,JSONObject()
+                            .put("status","superseded").put("reason","A newer destination replaced the pending route preview"))
+                    }
+                    pendingAutoStartCommandId=if(autoStartAfterPreview) commandId else null
                     routePreviewActive=true
                     externalNavigationActive=false;workActive=false;orderActive=false;followMe=false
                     requestRoute(destination,force=true,previewOnly=previewOnly,autoStartAfterPreview=autoStartAfterPreview,bridgeCommandId=commandId)
@@ -1307,8 +1324,19 @@ private fun HamedDriverApp() {
                                 Text(target!!.label,color=White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                                 Text("${formatDistance(route!!.distanceMeters)} · ${((route!!.durationSeconds/60.0).toInt().coerceAtLeast(1))} ${if(arabic) "دقيقة تقريباً" else "min approx."}",color=Soft,fontSize=10.sp)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
-                                    Button(onClick={ routePreviewActive=false;externalNavigationActive=true;followMe=true;requestRoute(target!!,force=true) },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
-                                    OutlinedButton(onClick={ routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) };status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled" },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
+                                    Button(onClick={
+                                        val pendingId=pendingAutoStartCommandId
+                                        routePreviewActive=false;externalNavigationActive=true;followMe=true
+                                        requestRoute(target!!,force=true,bridgeCommandId=pendingId)
+                                    },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
+                                    OutlinedButton(onClick={
+                                        pendingAutoStartCommandId?.let { pendingId ->
+                                            HamedBridgeClient.acknowledgeResult(pendingId,false,JSONObject().put("status","cancelled").put("reason","User cancelled route preview"))
+                                        }
+                                        pendingAutoStartCommandId=null
+                                        routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) }
+                                        status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled"
+                                    },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
                                 }
                             }
                         }
