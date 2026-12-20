@@ -26,6 +26,19 @@ class RemoteRuleEngineTest {
         assertEquals(4, result.rulesVersion)
     }
 
+    @Test fun supportsLocalPreferenceAsASeparateMeasuredFeature() {
+        val rules = JSONObject().put("schema_version", 1).put("rules_version", 5)
+            .put("rules", JSONArray().put(
+                JSONObject().put("id", "positive-feedback")
+                    .put("feature", "local_preference").put("operator", "gte")
+                    .put("threshold", 0.65).put("weight", 3)
+            ))
+        val positive = RemoteRuleEngine.evaluate(rules, input.copy(localPreference = 0.8))
+        val neutral = RemoteRuleEngine.evaluate(rules, input.copy(localPreference = 0.5))
+        assertEquals(3.0, positive!!.score, 0.0)
+        assertEquals(0.0, neutral!!.score, 0.0)
+    }
+
     @Test fun rejectsUnknownFeaturesAndOperators() {
         val badFeature = JSONObject().put("schema_version", 1).put("rules_version", 1)
             .put("rules", JSONArray().put(JSONObject().put("id", "x").put("feature", "arbitrary_code").put("operator", "gte").put("threshold", 1).put("weight", 1)))
