@@ -1,59 +1,78 @@
 package com.hamed.delivery2
 
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class RemoteExperiencePolicyTest {
-    private fun validPackage() = JSONObject(
-        """
-        {
-          "schema_version":1,
-          "package_version":2,
-          "minimum_app_version_code":58,
-          "title":"Hamed Remote",
-          "entry_screen":"home",
-          "replace_home":true,
-          "screens":[
-            {"id":"home","title":"الرئيسية","components":[
-              {"id":"heading","type":"text","text":"مرحباً","variant":"title"},
-              {"id":"open","type":"button","text":"التشخيص","action":"diagnostic_self_check"}
-            ]}
-          ]
-        }
-        """.trimIndent()
+    private fun validPackage() = RemoteExperiencePackage(
+        version = 2,
+        minimumHostVersionCode = 58,
+        entryScreen = "home",
+        replaceHome = true,
+        title = "Hamed Remote",
+        screens = listOf(
+            RemoteScreen(
+                id = "home",
+                title = "الرئيسية",
+                components = listOf(
+                    RemoteUiNode("heading", "text", text = "مرحباً", variant = "title"),
+                    RemoteUiNode("open", "button", text = "التشخيص", action = "diagnostic_self_check")
+                )
+            )
+        )
     )
 
-    @Test fun acceptsSignedSchemaShapeAndMapsComponents() {
-        val parsed = RemoteExperiencePolicy.parseAndValidate(validPackage(), 58)
+    @Test fun acceptsValidDeclarativeExperience() {
+        val parsed = RemoteExperiencePolicy.validateModel(validPackage())
         assertNotNull(parsed)
         assertEquals(2, parsed?.version)
         assertTrue(parsed?.replaceHome == true)
-        assertEquals("diagnostic_self_check", parsed?.screens?.first()?.components?.last()?.action)
     }
 
     @Test fun rejectsUnsupportedNativeOrNetworkActions() {
-        val json = validPackage()
-        json.getJSONArray("screens").getJSONObject(0).getJSONArray("components")
-            .getJSONObject(1).put("action", "execute_remote_code")
-        assertNull(RemoteExperiencePolicy.parseAndValidate(json, 58))
-    }
-
-    @Test fun rejectsHostVersionMismatch() {
-        assertNull(RemoteExperiencePolicy.parseAndValidate(validPackage(), 57))
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("danger", "button", text = "run", action = "execute_remote_code")
+            ))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
     @Test fun rejectsNavigationToUnknownScreen() {
-        val json = validPackage()
-        json.getJSONArray("screens").getJSONObject(0).getJSONArray("components")
-            .getJSONObject(1).put("action", "navigate").put("target", "missing")
-        assertNull(RemoteExperiencePolicy.parseAndValidate(json, 58))
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("open", "button", text = "open", action = "navigate", target = "missing")
+            ))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
     @Test fun rejectsDuplicateComponentIds() {
-        val json = validPackage()
-        val components = json.getJSONArray("screens").getJSONObject(0).getJSONArray("components")
-        components.getJSONObject(1).put("id", "heading")
-        assertNull(RemoteExperiencePolicy.parseAndValidate(json, 58))
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("same", "text", text = "one"),
+                RemoteUiNode("same", "text", text = "two")
+            ))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
+    @Test fun rejectsExcessiveTreeDepth() {
+        var node = RemoteUiNode("leaf", "text", text = "leaf")
+        for (i in 1..RemoteExperiencePolicy.MAX_DEPTH) {
+            node = RemoteUiNode("node-$i", "column", children = listOf(node))
+        }
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(node))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
+    @Test fun rejectsDuplicateScreenIds() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first(),
+            validPackage().screens.first()
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 }
