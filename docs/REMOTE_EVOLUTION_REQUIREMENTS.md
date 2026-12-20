@@ -519,3 +519,34 @@ This is an implementation record, not a completion claim.
 - The remote host remains a declarative UI renderer plus precompiled capabilities, not a sandboxed native feature-module runtime. It cannot safely download and execute arbitrary new Android code.
 - The assistant relay exists, but it still needs a physical Build 59 end-to-end test for each new device action and structured result.
 - The local audit log is bounded and device-local; central tamper-evident audit storage is not implemented.
+
+
+## Phase 2 engineering failure ledger — 2026-12-20
+
+### Failure 7 — remote ranking policy unit tests invoked Android JSON stubs
+
+- **Requested outcome:** verify that a signed remote ranking update changes the hotspot score deterministically and rejects out-of-range values without corrupting the active policy.
+- **Expected:** JVM unit tests exercise the policy validator without Android runtime dependencies.
+- **Actual:** Android CI run `50657705043` compiled production Kotlin but two `DriverCoreTest` cases failed with `RuntimeException` at test lines 106 and 117. The tests constructed `org.json.JSONObject`, whose Android local-test stub methods are not implemented.
+- **Evidence-based cause:** Android JSON stubs were invoked from a plain JVM unit test; not a failure of the production ranking algorithm.
+- **Fix:** split the policy API into a JSON adapter for production and a pure `Map<String, Double>` validator for deterministic JVM tests. Also applied the remote compactness scale consistently to both hotspot score calculations.
+- **Acceptance test:** run the complete Android unit-test/build workflow; verify valid bounded weights alter ETA/brand score and invalid weights leave the active policy unchanged.
+- **Status:** code fix committed; latest CI run `50658010521` is in progress and must pass before accepting this item.
+
+### Failure 8 — remote workflow policy tests omitted an assertion import
+
+- **Requested outcome:** test that remote multi-step workflows accept only short, allowlisted, reversible UI/map action sequences.
+- **Expected:** compile and run tests for valid sequences and rejection of unsafe/oversized sequences.
+- **Actual:** Android CI runs `50657759428` and `50657872300` failed test compilation because `RemoteConfigClientTest.kt` referenced `assertTrue` without importing it.
+- **Evidence-based cause:** missing JUnit static assertion import in the new test file.
+- **Fix:** added `org.junit.Assert.assertTrue` import in commit `6642d08f`.
+- **Acceptance test:** rerun Android CI at the latest phase-2 commit and verify both valid and rejected workflow-sequence tests pass.
+- **Status:** source fix committed; verification pending run `50658010521`.
+
+### Phase 2 implementation added
+
+- Remote ranking policy is now delivered through the existing signed remote configuration. Bounds are enforced for road-distance factor, assumed urban speed, time weighting, compactness, brand-tier weights, and distinct-brand bonus. Defaults preserve the previous ranking values. These are mapped-directory heuristics, not live HungerStation demand predictions.
+- Remote config version application now records a bounded local audit entry with version, timestamp, package SHA-256, ranking-policy application status, and workflow count.
+- Remote configuration now supports short, bounded multi-step action workflows. Sequences are limited to five actions; multi-step workflows may use only safe map/UI actions. Sensitive actions remain single-step and use their existing explicit controls.
+- Backend config branch `feature/promise-runtime-phase2-config` publishes config version 4 with the new bounded ranking fields and a sample safe map workflow. Backend CI run `50657788029` passed.
+- Android phase-2 branch: `feature/promise-runtime-phase2`. Its latest tests/build must pass before these changes are accepted into the main candidate.
