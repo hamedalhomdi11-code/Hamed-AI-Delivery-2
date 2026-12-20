@@ -353,17 +353,31 @@ object CourierRules {
     @Volatile private var tier3BrandWeight:Double=0.10
     @Volatile private var distinctBrandBonus:Double=0.35
 
-    /** Applies a complete bounded remote ranking policy atomically. Defaults preserve the shipped ranker. */
+    /** JSONObject adapter used by the signed remote config loader. */
     fun applyRemoteRankingConfig(config:JSONObject?):Boolean {
         if(config==null) return false
-        val road=config.optDouble("road_distance_factor",1.28)
-        val speed=config.optDouble("urban_speed_kmh",22.0)
-        val time=config.optDouble("travel_time_weight_minutes",18.0)
-        val compact=config.optDouble("compactness_scale_meters",300.0)
-        val tier1=config.optDouble("tier1_brand_weight",2.5)
-        val tier2=config.optDouble("tier2_brand_weight",1.25)
-        val tier3=config.optDouble("tier3_brand_weight",0.10)
-        val brandBonus=config.optDouble("distinct_brand_bonus",0.35)
+        return applyRemoteRankingConfig(mapOf(
+            "road_distance_factor" to config.optDouble("road_distance_factor",1.28),
+            "urban_speed_kmh" to config.optDouble("urban_speed_kmh",22.0),
+            "travel_time_weight_minutes" to config.optDouble("travel_time_weight_minutes",18.0),
+            "compactness_scale_meters" to config.optDouble("compactness_scale_meters",300.0),
+            "tier1_brand_weight" to config.optDouble("tier1_brand_weight",2.5),
+            "tier2_brand_weight" to config.optDouble("tier2_brand_weight",1.25),
+            "tier3_brand_weight" to config.optDouble("tier3_brand_weight",0.10),
+            "distinct_brand_bonus" to config.optDouble("distinct_brand_bonus",0.35)
+        ))
+    }
+
+    /** Pure bounded policy entry point, independently testable without Android JSON stubs. */
+    fun applyRemoteRankingConfig(values:Map<String,Double>):Boolean {
+        val road=values["road_distance_factor"] ?: 1.28
+        val speed=values["urban_speed_kmh"] ?: 22.0
+        val time=values["travel_time_weight_minutes"] ?: 18.0
+        val compact=values["compactness_scale_meters"] ?: 300.0
+        val tier1=values["tier1_brand_weight"] ?: 2.5
+        val tier2=values["tier2_brand_weight"] ?: 1.25
+        val tier3=values["tier3_brand_weight"] ?: 0.10
+        val brandBonus=values["distinct_brand_bonus"] ?: 0.35
         if(!road.isFinite() || road !in 1.0..2.5 ||
             !speed.isFinite() || speed !in 5.0..60.0 ||
             !time.isFinite() || time !in 1.0..120.0 ||
@@ -384,7 +398,7 @@ object CourierRules {
     }
 
     internal fun resetRemoteRankingConfigForTests() {
-        applyRemoteRankingConfig(JSONObject())
+        applyRemoteRankingConfig(emptyMap())
     }
     const val WAIT_WITHOUT_ORDER_MS=5*60*1000L
     const val AUTOMATIC_EXCLUSION_MS=15*60*1000L
