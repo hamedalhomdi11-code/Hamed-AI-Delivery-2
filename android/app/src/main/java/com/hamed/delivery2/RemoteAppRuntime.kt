@@ -228,7 +228,8 @@ object RemoteAppRuntime {
     fun capabilityRegistry(): JSONArray = JSONArray().apply {
         val bridgeCapabilities = setOf(
             "map.zoom_in", "map.zoom_out", "map.recenter", "map.fit_route", "map.set_zoom",
-            "hotspots.refresh", "dashboard.open", "wait_timer.start", "wait_timer.stop"
+            "hotspots.refresh", "hotspots.select", "navigation.preview_route", "navigation.start_route",
+            "dashboard.open", "wait_timer.start", "wait_timer.stop"
         )
         capabilityArguments.filterKeys { it in bridgeCapabilities }.forEach { (id, spec) ->
             put(JSONObject()
