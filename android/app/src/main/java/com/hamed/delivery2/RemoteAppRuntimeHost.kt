@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +46,8 @@ fun RemoteAppRuntimeHost(
     isStaged: Boolean = false,
     canRollback: Boolean = false,
     onActivate: () -> Unit = {},
-    onRollback: () -> Unit = {}
+    onRollback: () -> Unit = {},
+    onHealthy: () -> Unit = {}
 ) {
     var currentScreen by remember(packageData.version, packageData.sourceDigest) {
         mutableStateOf(packageData.startScreen)
@@ -53,6 +55,12 @@ fun RemoteAppRuntimeHost(
     val screen = packageData.screens[currentScreen] ?: packageData.screens[packageData.startScreen]
     BackHandler(enabled = true) {
         if (currentScreen != packageData.startScreen) currentScreen = packageData.startScreen else onClose()
+    }
+    LaunchedEffect(packageData.version, packageData.sourceDigest, isStaged) {
+        if (!isStaged) {
+            kotlinx.coroutines.delay(1500L)
+            onHealthy()
+        }
     }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
