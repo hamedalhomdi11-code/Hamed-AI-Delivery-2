@@ -125,8 +125,7 @@ object RemoteAppRuntimeClient {
         runCatching {
             val envelope = JSONObject(raw)
             val root = verifyEnvelope(envelope.getString("payload"), envelope.getString("signature"), token)
-                ?: return null
-            parseRuntime(root)
+            if (root == null) null else parseRuntime(root)
         }.getOrNull()
 
     private fun verifyEnvelope(payload: String, signature: String, token: String): JSONObject? {
