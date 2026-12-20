@@ -1,0 +1,118 @@
+name: Signed Android Release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require release signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+      - name: Restore release keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hamed-delivery-release.jks"
+          test -s "$RUNNER_TEMP/hamed-delivery-release.jks"
+          chmod 600 "$RUNNER_TEMP/hamed-delivery-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/hamed-delivery-release.jks" >> "$GITHUB_ENV"
+      - name: Download and verify authoritative Riyadh database
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          base="https://github.com/hamedalhomdi11-code/Hamed-Smart-Delivery/releases/download/riyadh-db-current"
+          curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
+          curl -fL --retry 8 --retry-all-errors --retry-delay 5 "$base/hamed_smart_delivery_riyadh.sqlite.gz.sha256" -o android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz.sha256
+          (cd android/app/src/main/assets && printf '%s  %s\n' "e7d4a9fb8b0dde8f5b7af35810e125c7da6e0933d0022f7f4a8ca433fa93ee89" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c - && printf '%s  %s\n' "$(awk '{print $1}' hamed_smart_delivery_riyadh.sqlite.gz.sha256)" hamed_smart_delivery_riyadh.sqlite.gz | sha256sum -c -)
+          gzip -dc android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz > android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite
+          rm android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite.gz
+          (cd android/app/src/main/assets && sha256sum hamed_smart_delivery_riyadh.sqlite > hamed_smart_delivery_riyadh.sqlite.sha256)
+          python - <<'PY'
+          import sqlite3
+          db = "android/app/src/main/assets/hamed_smart_delivery_riyadh.sqlite"
+          con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+          assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+          actual = (
+              con.execute("SELECT COUNT(*) FROM places WHERE is_active=1").fetchone()[0],
+              con.execute("SELECT COUNT(*) FROM places WHERE is_active=1 AND category='restaurant'").fetchone()[0],
+              con.execute("SELECT COUNT(*) FROM food_density_clusters_v3 WHERE category='restaurant'").fetchone()[0],
+          )
+          assert actual == (54766, 7778, 488), actual
+          tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+          total = sum(con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables)
+          assert total >= 77388, total
+          assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+          print({"sqlite_integrity":"ok","active_places":actual[0],"restaurants":actual[1],"restaurant_hotspots":actual[2],"total_table_rows":total})
+          con.close()
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Run unit tests and build signed release APKs
+        working-directory: android
+        run: gradle testDebugUnitTest assembleRelease
+      - name: Verify release package, version, signature and embedded database
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          apks=(android/app/build/outputs/apk/release/**/*.apk)
+          test "${#apks[@]}" -gt 0
+          mkdir -p release-output
+          for apk in "${apks[@]}"; do
+            app_id="$(apkanalyzer manifest application-id "$apk")"
+            test "$app_id" = "com.hamed.delivery2"
+            version_code="$(apkanalyzer manifest version-code "$apk")"
+            version_name="$(apkanalyzer manifest version-name "$apk")"
+            test "$version_code" = "60"
+            test "$version_name" = "2.0.0"
+            apksigner verify --verbose --print-certs "$apk"
+            apksigner verify --print-certs "$apk" | grep -q "Signer #1 certificate SHA-256 digest"
+            python - "$apk" <<'PY'
+          import hashlib, sqlite3, sys, tempfile, zipfile
+          apk=sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              raw=z.read("assets/hamed_smart_delivery_riyadh.sqlite")
+              expected=z.read("assets/hamed_smart_delivery_riyadh.sqlite.sha256").decode().split()[0]
+              assert hashlib.sha256(raw).hexdigest()==expected
+              with tempfile.NamedTemporaryFile(suffix=".sqlite") as f:
+                  f.write(raw); f.flush()
+                  con=sqlite3.connect(f"file:{f.name}?mode=ro",uri=True)
+                  assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+                  assert con.execute("SELECT COUNT(*) FROM places WHERE is_active=1").fetchone()[0]==54766
+                  assert con.execute("SELECT COUNT(*) FROM food_density_clusters_v3 WHERE category='restaurant'").fetchone()[0]==488
+                  con.close()
+          print({"apk":apk,"package":"com.hamed.delivery2","database":"verified"})
+          PY
+            cp "$apk" release-output/
+          done
+          (cd release-output && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hamed-ai-delivery-2-signed-release-apk
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 30
