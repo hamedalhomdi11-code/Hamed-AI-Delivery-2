@@ -65,12 +65,14 @@ object RemoteConfigClient {
                 if (!isCompatible(context, config)) return null
                 val prefs=context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val highest=prefs.getInt("highest_config_version",0)
+                val version=config.optInt("config_version",0)
                 prefs.edit()
                     .putString(PAYLOAD_KEY, payload)
                     .putString(SIGNATURE_KEY, signature)
-                    .putInt("highest_config_version",maxOf(highest,config.optInt("config_version",0)))
+                    .putInt("highest_config_version",maxOf(highest,version))
                     .apply()
-                applyFeaturePolicy(context, config)
+                val rankingApplied=applyFeaturePolicy(context, config)
+                if(version>highest) recordConfigAudit(context,config,payload,rankingApplied)
                 config
             }
         }.getOrNull()
@@ -116,13 +118,35 @@ object RemoteConfigClient {
         }.getOrNull()
     }
 
-    private fun applyFeaturePolicy(context: Context, config: JSONObject) {
+    private fun applyFeaturePolicy(context: Context, config: JSONObject):Boolean {
         val features = config.optJSONObject("features") ?: JSONObject()
         context.applicationContext.getSharedPreferences("gps_blackbox", Context.MODE_PRIVATE).edit()
             .putBoolean("remote_enabled", features.optBoolean("gps_black_box", true)).apply()
         context.applicationContext.getSharedPreferences("cluster_learning", Context.MODE_PRIVATE).edit()
             .putBoolean("remote_enabled", features.optBoolean("local_cluster_learning", true)).apply()
-        CourierRules.applyRemoteRankingConfig(config.optJSONObject("ranking"))
+        return CourierRules.applyRemoteRankingConfig(config.optJSONObject("ranking"))
+    }
+
+    private fun recordConfigAudit(context:Context,config:JSONObject,payload:String,rankingApplied:Boolean) {
+        val prefs=context.applicationContext.getSharedPreferences("hamed_remote_config_audit",Context.MODE_PRIVATE)
+        val history=runCatching { org.json.JSONArray(prefs.getString("history","[]")) }.getOrElse { org.json.JSONArray() }
+        val digest=runCatching {
+            val bytes=java.util.Base64.getDecoder().decode(payload)
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }.getOrDefault("unavailable")
+        history.put(JSONObject()
+            .put("version",config.optInt("config_version",0))
+            .put("applied_at",System.currentTimeMillis())
+            .put("sha256",digest)
+            .put("ranking_applied",rankingApplied)
+            .put("workflow_count",config.optJSONArray("workflows")?.length() ?: 0))
+        while(history.length()>20) history.remove(0)
+        prefs.edit().putString("history",history.toString()).apply()
+    }
+
+    fun configAuditHistory(context:Context):org.json.JSONArray {
+        val prefs=context.applicationContext.getSharedPreferences("hamed_remote_config_audit",Context.MODE_PRIVATE)
+        return runCatching { org.json.JSONArray(prefs.getString("history","[]")) }.getOrElse { org.json.JSONArray() }
     }
 
     private fun isCompatible(context: Context, config: JSONObject): Boolean {
