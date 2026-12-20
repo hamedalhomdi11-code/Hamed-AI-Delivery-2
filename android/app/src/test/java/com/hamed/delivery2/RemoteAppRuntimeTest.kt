@@ -67,6 +67,27 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
     }
 
+    @Test fun workflowExecutionStopsAtFirstFailedCapability() {
+        val parsed = RemoteAppRuntime.parse(validPackage(), "digest").getOrThrow()
+        val calls = mutableListOf<String>()
+        val result = RemoteAppRuntime.executeWorkflow(parsed, "open_map") { capability, _ ->
+            calls += capability
+            false
+        }
+        assertFalse(result.success)
+        assertEquals(0, result.completedSteps)
+        assertEquals(0, result.failedStep)
+        assertEquals(listOf("ui.navigate"), calls)
+    }
+
+    @Test fun workflowExecutionReportsAllCompletedSteps() {
+        val parsed = RemoteAppRuntime.parse(validPackage(), "digest").getOrThrow()
+        val result = RemoteAppRuntime.executeWorkflow(parsed, "open_map") { _, _ -> true }
+        assertTrue(result.success)
+        assertEquals(1, result.completedSteps)
+        assertNull(result.failedStep)
+    }
+
     @Test fun rejectsButtonsWithoutWorkflowAndUnknownProperties() {
         val json = validPackage()
         json.getJSONArray("screens").getJSONObject(0).getJSONArray("children")
