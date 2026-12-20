@@ -124,7 +124,12 @@ object RemoteExperienceClient {
             }
             return null
         }
-        val restored = verify(payload, signature, deviceToken, context) ?: return null
+        val restored = verify(payload, signature, deviceToken, context) ?: run {
+            prefs.edit().remove(ACTIVE).remove(ACTIVE_SIGNATURE).putInt(ACTIVE_VERSION, 0)
+                .putBoolean(ACTIVATION_IN_PROGRESS, false).putBoolean(ACTIVE_HEALTHY, true).commit()
+            recordAudit(context, "fallback_to_builtin", 0, payload)
+            return null
+        }
         val activePayload = prefs.getString(ACTIVE, null)
         val activeSignature = prefs.getString(ACTIVE_SIGNATURE, null)
         val committed = prefs.edit()
