@@ -213,6 +213,8 @@ private fun HamedDriverApp() {
     var bridgeConnected by remember { mutableStateOf(false) }
     var remoteConfig by remember { mutableStateOf(bridgeToken?.let { RemoteConfigClient.cached(context,it) }) }
     var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
+    var remoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.cached(context,it) }) }
+    var remoteExperienceActive by remember { mutableStateOf(remoteExperience?.replaceHome == true) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
@@ -774,6 +776,19 @@ private fun HamedDriverApp() {
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
+    LaunchedEffect(bridgeToken,economyMode) {
+        val token=bridgeToken
+        if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
+        remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
+        while(true) {
+            val fresh=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+            if(fresh!=null) {
+                remoteExperience=fresh
+                if(fresh.replaceHome) remoteExperienceActive=true
+            }
+            kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
+        }
+    }
     DisposableEffect(bridgeToken) {
         val token=bridgeToken
         if(!token.isNullOrBlank()) HamedBridgeClient.connect(context,token) { latestBridgeHandler(it) }
@@ -1318,6 +1333,22 @@ private fun HamedDriverApp() {
                 }) { Text(if(arabic) "مسح" else "Erase") }},
                 dismissButton={TextButton(onClick={confirmDiagnosticReset=false}) { Text(if(arabic) "إلغاء" else "Cancel") }}
             )
+            if(remoteExperienceActive && remoteExperience!=null) {
+                RemoteExperienceHost(
+                    experience=remoteExperience!!,
+                    onClose={ remoteExperienceActive=false },
+                    onCapability={ capability -> runRemoteWorkflow(capability) }
+                )
+            } else if(remoteExperience!=null && !showBridgePair) {
+                Surface(
+                    modifier=Modifier.align(Alignment.TopStart).statusBarsPadding().padding(10.dp),
+                    color=Deep.copy(alpha=0.94f), shape=RoundedCornerShape(14.dp)
+                ) {
+                    TextButton(onClick={ remoteExperienceActive=true },modifier=Modifier.padding(horizontal=4.dp)) {
+                        Text(if(arabic) "تجربة واجهة عن بُعد" else "Remote experience",color=Cyan,fontSize=12.sp)
+                    }
+                }
+            }
             if(showBridgePair) Dialog(onDismissRequest={ if(!bridgeToken.isNullOrBlank()) showBridgePair=false }) {
                 Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
