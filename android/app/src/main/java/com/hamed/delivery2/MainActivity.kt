@@ -401,6 +401,23 @@ private fun HamedDriverApp() {
             }
             "show_dashboard" -> showPlaces=true
             "diagnostic_self_check" -> runSafeDiagnosticSelfCheck()
+            "get_device_location" -> {
+                val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                if(fineGranted) {
+                    if(!DriverLocation.tracking) DriverLocation.start(context)
+                    status=if(arabic) "جارٍ طلب موقع GPS دقيق ومحدّث" else "Requesting a fresh precise GPS fix"
+                } else {
+                    status=if(arabic) "يلزم إذن الموقع الدقيق من إعدادات التطبيق" else "Precise location permission is required"
+                }
+            }
+            "get_device_time" -> {
+                status=java.time.OffsetDateTime.now().toString()+" · "+java.time.ZoneId.systemDefault().id
+            }
+            "get_device_diagnostics" -> {
+                val battery=context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                val pct=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                status=if(arabic) "البطارية $pct٪ · الاتصال ${if(HamedBridgeClient.connected) "متصل" else "غير متصل"}" else "Battery $pct% · bridge ${if(HamedBridgeClient.connected) "connected" else "offline"}"
+            }
         }
     }
 
