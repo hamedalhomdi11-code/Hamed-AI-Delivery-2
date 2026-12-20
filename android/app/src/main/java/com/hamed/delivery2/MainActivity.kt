@@ -113,6 +113,14 @@ private var Lime by mutableStateOf(Color(0xFF63F5C8))
 private object SharedIntentState { var url by mutableStateOf<String?>(null) }
 
 class MainActivity : ComponentActivity() {
+    @Volatile private var keepScreenOnForNavigation=false
+
+    fun setNavigationScreenAwake(enabled:Boolean) {
+        keepScreenOnForNavigation=enabled
+        if(enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun captureSharedIntent(incoming:Intent?) {
         if(incoming==null) return
         val raw=when(incoming.action) {
@@ -137,7 +145,6 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor=android.graphics.Color.TRANSPARENT
         window.navigationBarColor=android.graphics.Color.rgb(6,16,43)
         MapLibre.getInstance(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         DriverLocation.restore(this)
         setContent {
             var databaseReady by remember { mutableStateOf(false) }
@@ -158,7 +165,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onPause() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onPause() }
-    override fun onResume() { super.onResume(); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    override fun onResume() { super.onResume(); if(keepScreenOnForNavigation) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 }
 
 private object DriverLocation {
@@ -225,6 +232,11 @@ private fun HamedDriverApp() {
             Night=Color(0xFFF1F5FA);Deep=Color(0xFFFFFFFF);Blue=Color(0xFF075FC4)
             Cyan=Color(0xFF007F91);White=Color(0xFF17263A);Soft=Color(0xFF53657A);Lime=Color(0xFF16845F)
         }
+    }
+    DisposableEffect(workActive,orderActive,externalNavigationActive) {
+        val active=workActive || orderActive || externalNavigationActive
+        (context as? MainActivity)?.setNavigationScreenAwake(active)
+        onDispose { (context as? MainActivity)?.setNavigationScreenAwake(false) }
     }
     SideEffect {
         (context as? ComponentActivity)?.window?.let { window ->
