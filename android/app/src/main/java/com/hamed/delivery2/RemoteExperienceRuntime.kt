@@ -17,7 +17,11 @@ data class RemoteUiNode(
     val action: String = "",
     val target: String = "",
     val variant: String = "body",
-    val children: List<RemoteUiNode> = emptyList()
+    val children: List<RemoteUiNode> = emptyList(),
+    val spacingDp: Int = 8,
+    val paddingDp: Int = 12,
+    val value: Float = 0f,
+    val tone: String = "primary"
 )
 
 data class RemoteScreen(
@@ -44,8 +48,9 @@ object RemoteExperiencePolicy {
     const val MAX_DEPTH = 8
     private const val MAX_TEXT = 240
 
-    private val nodeTypes = setOf("column", "row", "card", "text", "button", "spacer")
+    private val nodeTypes = setOf("column", "row", "card", "text", "button", "spacer", "divider", "badge", "metric", "progress")
     private val variants = setOf("body", "title", "subtitle", "primary", "secondary")
+    private val tones = setOf("primary", "positive", "warning", "muted")
     private val actions = setOf(
         "navigate", "back", "show_dashboard", "fit_route", "recenter_map",
         "zoom_in", "zoom_out", "diagnostic_self_check", "get_device_location", "get_device_time", "get_device_diagnostics", "start_wait_timer", "stop_wait_timer", "rollback_remote_experience"
@@ -87,7 +92,11 @@ object RemoteExperiencePolicy {
             action = raw.optString("action"),
             target = raw.optString("target"),
             variant = raw.optString("variant", "body"),
-            children = (0 until children.length()).map { parseNode(children.getJSONObject(it)) }
+            children = (0 until children.length()).map { parseNode(children.getJSONObject(it)) },
+            spacingDp = raw.optInt("spacing_dp", 8),
+            paddingDp = raw.optInt("padding_dp", 12),
+            value = raw.optDouble("value", 0.0).toFloat(),
+            tone = raw.optString("tone", "primary")
         )
     }
 
@@ -112,6 +121,9 @@ object RemoteExperiencePolicy {
                 require(node.id.isNotBlank() && node.id.length <= 64 && nodeIds.add(node.id))
                 require(node.type in nodeTypes)
                 require(node.variant in variants)
+                require(node.tone in tones)
+                require(node.spacingDp in 0..32 && node.paddingDp in 0..32)
+                require(node.value.isFinite() && node.value in 0f..1f)
                 require(node.text.length <= MAX_TEXT)
                 if (node.type == "button") {
                     require(node.text.isNotBlank())
@@ -122,7 +134,8 @@ object RemoteExperiencePolicy {
                 } else {
                     require(node.action.isBlank() && node.target.isBlank())
                     if (node.type == "text") require(node.text.isNotBlank() && node.children.isEmpty())
-                    if (node.type == "spacer") require(node.children.isEmpty())
+                    if (node.type in setOf("spacer", "divider", "badge", "metric", "progress")) require(node.children.isEmpty())
+                    if (node.type == "badge" || node.type == "metric") require(node.text.isNotBlank())
                     validateNodes(node.children, depth + 1)
                 }
             }
