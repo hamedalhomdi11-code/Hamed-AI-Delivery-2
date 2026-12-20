@@ -78,8 +78,12 @@ object HamedBridgeClient {
     }
 
     fun acknowledge(id: String, ok: Boolean, message: String) {
+        acknowledgeResult(id, ok, JSONObject().put("message", message))
+    }
+
+    fun acknowledgeResult(id: String, ok: Boolean, result: JSONObject) {
         socket?.send(JSONObject().put("type", "ack").put("id", id).put("ok", ok)
-            .put("result", JSONObject().put("message", message)).toString())
+            .put("result", result).toString())
     }
 
     fun disconnect() {
