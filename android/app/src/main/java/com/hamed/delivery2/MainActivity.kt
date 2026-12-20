@@ -1094,7 +1094,7 @@ private fun HamedDriverApp() {
                             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                                 Text(if(arabic) "معاينة المسار" else "Route preview",color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
                                 Text(target!!.label,color=White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-                                Text("${formatDistance(route!!.distanceMeters)} · ${formatDistance(route!!.durationSeconds.toDouble())}",color=Soft,fontSize=10.sp)
+                                Text("${formatDistance(route!!.distanceMeters)} · ${((route!!.durationSeconds/60.0).toInt().coerceAtLeast(1))} ${if(arabic) "دقيقة تقريباً" else "min approx."}",color=Soft,fontSize=10.sp)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                                     Button(onClick={ routePreviewActive=false;externalNavigationActive=true;followMe=true;requestRoute(target!!,force=true) },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
                                     OutlinedButton(onClick={ routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) };status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled" },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
