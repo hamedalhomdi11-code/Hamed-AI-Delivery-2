@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.sp
 fun RemoteExperienceHost(
     experience: RemoteExperiencePackage,
     isStaged: Boolean,
+    canRollback: Boolean,
     onActivate: () -> Unit,
+    onRollback: () -> Unit,
     onHealthy: () -> Unit,
     onClose: () -> Unit,
     onCapability: (String) -> Unit
@@ -64,6 +66,9 @@ fun RemoteExperienceHost(
                 }
                 if (isStaged && experience.replaceHome) {
                     Button(onClick = onActivate) { Text("تفعيل الواجهة الجديدة") }
+                }
+                if (!isStaged && canRollback) {
+                    OutlinedButton(onClick = onRollback) { Text("استعادة النسخة السابقة") }
                 }
                 OutlinedButton(onClick = onClose) { Text("إغلاق") }
             }
