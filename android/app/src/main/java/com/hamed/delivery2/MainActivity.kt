@@ -580,7 +580,7 @@ private fun HamedDriverApp() {
             }
         }
     }
-    fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false) {
+    fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false,autoStartAfterPreview:Boolean=false,bridgeCommandId:String?=null) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
         if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
@@ -614,13 +614,42 @@ private fun HamedDriverApp() {
                         route=bundle.displayPlan
                         routeIndex=0
                         spokenInstructionIndex=-1
-                        status=if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
+                        status=if(autoStartAfterPreview) {
+                            if(arabic) "تم عرض المسار كاملاً؛ ستبدأ الملاحة تلقائياً بعد لحظات" else "Full route overview shown; navigation starts shortly"
+                        } else {
+                            if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
+                        }
+                        var overviewShown=false
                         map?.let { activeMap ->
                             val extent=RouteOverviewBoundsCalculator.calculate(bundle.displayPlan.coordinates,null)
                             if(extent!=null) runCatching {
                                 val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
                                     .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
                                 activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                                overviewShown=true
+                            }
+                        }
+                        if(autoStartAfterPreview && overviewShown) {
+                            kotlinx.coroutines.delay(4000L)
+                            if(requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
+                                val currentFix=DriverLocation.current ?: loc
+                                val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                                routePreviewActive=false
+                                externalNavigationActive=true
+                                followMe=true
+                                navigationFrame=initialFrame
+                                val initialMatch=routeProgressAtDistance(bundle.displayPlan.coordinates,initialFrame.distanceAlongM)
+                                    .copy(deviationMeters=initialFrame.lateralErrorM,timeMillis=System.currentTimeMillis())
+                                routeProgress=initialMatch
+                                routeProgressMeters=initialFrame.distanceAlongM.toFloat()
+                                routeUiDistance=initialFrame.distanceAlongM.toFloat()
+                                route=bundle.displayPlan
+                                routeIndex=initialMatch.segmentIndex
+                                spokenInstructionIndex=-1
+                                status=if(arabic) "بدأت الملاحة بعد معاينة المسار" else "Navigation started after route overview"
+                                if(!bridgeCommandId.isNullOrBlank()) {
+                                    HamedBridgeClient.acknowledge(bridgeCommandId,true,"Navigation started after full-route overview")
+                                }
                             }
                         }
                     } else {
@@ -661,7 +690,12 @@ private fun HamedDriverApp() {
                     .put("code","route_calculation_failed")
                     .put("destination_id", destination.id).put("message", (e.message ?: "route_error").take(160))
                     .put("request_token", requestToken))
-                if(requestToken==routeRequestToken) error=e.message ?: "تعذر حساب المسار"
+                if(requestToken==routeRequestToken) {
+                    error=e.message ?: "تعذر حساب المسار"
+                    if(!bridgeCommandId.isNullOrBlank()) {
+                        HamedBridgeClient.acknowledge(bridgeCommandId,false,"Route calculation failed: ${(e.message ?: "unknown").take(120)}")
+                    }
+                }
             } finally {
                 if(requestToken==routeRequestToken) busy=false
             }
@@ -679,15 +713,16 @@ private fun HamedDriverApp() {
                 val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
                 val lon=payload.optDouble("longitude",payload.optDouble("lon",Double.NaN))
                 if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 && DriverLocation.current!=null) {
-                    val label=payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination")
+                    val label=payload.optString("name",payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination"))
                     val destination=RestaurantCluster("chatgpt-$commandId",lat,lon,emptyList(),0.0,label,0.0,if(arabic) "وجهة خارجية" else "External destination")
                     routeRequestToken+=1;busy=false;target=destination;targetArrivalAt=0L
-                    val previewOnly=action=="route_preview"
-                    routePreviewActive=previewOnly
-                    externalNavigationActive=!previewOnly;workActive=false;orderActive=false;followMe=!previewOnly
-                    requestRoute(destination,force=true,previewOnly=previewOnly)
-                    status=if(arabic) (if(previewOnly) "جارٍ تجهيز معاينة المسار" else "تم استلام وجهة ChatGPT وحساب المسار") else (if(previewOnly) "Preparing route preview" else "ChatGPT destination received; calculating route")
-                    HamedBridgeClient.acknowledge(commandId,true,if(previewOnly) "Route preview calculation accepted; navigation not started" else "Navigation route request accepted")
+                    val previewOnly=true
+                    val autoStartAfterPreview=action=="draw_route"
+                    routePreviewActive=true
+                    externalNavigationActive=false;workActive=false;orderActive=false;followMe=false
+                    requestRoute(destination,force=true,previewOnly=previewOnly,autoStartAfterPreview=autoStartAfterPreview,bridgeCommandId=commandId)
+                    status=if(arabic) (if(autoStartAfterPreview) "جارٍ حساب المسار وعرضه كاملاً قبل بدء الملاحة" else "جارٍ تجهيز معاينة المسار") else (if(autoStartAfterPreview) "Calculating route and showing full overview before navigation" else "Preparing route preview")
+                    HamedBridgeClient.acknowledge(commandId,true,if(autoStartAfterPreview) "Route accepted; full overview then automatic navigation are pending" else "Route preview calculation accepted; navigation not started")
                 } else {
                     HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
                 }
@@ -719,6 +754,21 @@ private fun HamedDriverApp() {
                     }.onFailure {
                         HamedBridgeClient.acknowledge(commandId,false,"Could not fit active route: ${it.message ?: "camera error"}")
                     }
+                }
+            }
+            "zoom_in", "zoom_out" -> {
+                val activeMap=map
+                if(activeMap==null) {
+                    HamedBridgeClient.acknowledge(commandId,false,"Map is unavailable")
+                } else runCatching {
+                    val currentZoom=activeMap.cameraPosition.zoom
+                    val targetZoom=(currentZoom + if(action=="zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                    if(targetZoom==currentZoom) error("Zoom limit reached")
+                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                }.onSuccess {
+                    HamedBridgeClient.acknowledge(commandId,true,"Map zoom changed; route and follow state preserved")
+                }.onFailure {
+                    HamedBridgeClient.acknowledge(commandId,false,"Map zoom failed: ${it.message ?: "camera error"}")
                 }
             }
             "recenter_map" -> {
