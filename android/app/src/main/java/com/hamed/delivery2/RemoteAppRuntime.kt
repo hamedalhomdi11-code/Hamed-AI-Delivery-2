@@ -23,6 +23,7 @@ object RemoteAppRuntime {
         val type: NodeType,
         val id: String,
         val text: String?,
+        val textEn: String?,
         val action: String?,
         val properties: JSONObject,
         val children: List<UiNode>
@@ -142,7 +143,9 @@ object RemoteAppRuntime {
         val id = json.optString("id", "")
         require(validId(id)) { "$path has invalid node id" }
         val text = if (json.has("text")) json.getString("text") else null
+        val textEn = if (json.has("text_en")) json.getString("text_en") else null
         require(text == null || text.length <= MAX_TEXT) { "$path text is too long" }
+        require(textEn == null || textEn.length <= MAX_TEXT) { "$path English text is too long" }
         val action = json.optString("action").takeIf { it.isNotBlank() }
         if (type == NodeType.BUTTON) require(action != null) { "$path button requires workflow action" }
         if (action != null) require(validId(action)) { "$path has invalid action id" }
@@ -176,7 +179,7 @@ object RemoteAppRuntime {
         val children = (0 until childrenJson.length()).map { index ->
             parseNode(childrenJson.getJSONObject(index), "$path.children[$index]", depth + 1, countNode)
         }
-        return UiNode(type, id, text, action, JSONObject(properties.toString()), children)
+        return UiNode(type, id, text, textEn, action, JSONObject(properties.toString()), children)
     }
 
     private fun validateActions(screens: Collection<UiNode>, workflows: Map<String, List<WorkflowStep>>) {
