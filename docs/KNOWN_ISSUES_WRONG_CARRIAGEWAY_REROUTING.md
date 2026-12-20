@@ -92,3 +92,50 @@ It must not behave like `recenter_map`: do not center specifically on the driver
 6. Existing `draw_route` and `recenter_map` behavior remains unchanged.
 
 **Implementation boundary:** This requires an Android app code change and a new APK build/install. No Render or relay change is indicated by the current inspection unless later testing reveals a separate protocol issue.
+
+
+---
+
+## Issue 3 — Remote configuration, repair, and feature extensibility
+
+**Status:** Recorded as an architectural requirement; not implemented or validated.
+
+### User's requested outcome
+The user wants Hamed AI Delivery 2 to be remotely configurable, repairable, and extensible through the existing Render connection, so routine fixes and new capabilities do not always require downloading and reinstalling a new APK.
+
+### Technical distinction
+The current Render bridge is a command/communication channel; it is not currently a mechanism for rewriting the installed Android application.
+
+Remote changes can be supported for capabilities deliberately designed to be server-driven, such as:
+- Configuration and feature flags.
+- Business rules, thresholds, routing preferences, categories, and content/data.
+- Server-side services and APIs.
+- Downloadable web-based UI/content where appropriate.
+- Carefully designed remote workflows interpreted by a stable app-side runtime.
+
+Changes that normally still require an APK update include:
+- New or changed native Android code and screens.
+- New Android permissions, manifest declarations, or OS integrations.
+- Changes to native GPS/location service behavior, background execution, device sensors, or native map SDK integration.
+- New native libraries or capabilities not already included in the installed app.
+
+Do not assume that Render can safely or legally deliver arbitrary executable code into the app. Any dynamic module/plugin mechanism must be explicitly designed, sandboxed, authenticated, signed or integrity-checked as appropriate, versioned, permission-limited, and compatible with Android and applicable app-distribution policies. Avoid an unrestricted remote-code execution design.
+
+### Required architectural direction
+Design a hybrid remote-update architecture:
+1. Keep a small, reliable native Android core for permissions, GPS, background services, map SDK, device integrations, secure storage, and the update/runtime manager.
+2. Move suitable business logic, rules, data, and service behavior to backend APIs controlled through Render.
+3. Make suitable screens and workflows server-driven or web-based so they can be updated without replacing the APK, where performance, offline behavior, and platform rules allow.
+4. Add versioned remote configuration, feature flags, health checks, compatibility checks, staged rollout, rollback, audit logs, and a safe offline/default mode.
+5. Provide a clear capability matrix identifying which changes are remote-only and which require a new APK.
+6. Preserve user data and navigation state during configuration refreshes; never let a remote update silently break active navigation.
+
+### Acceptance tests
+1. A supported configuration/rule fix can be published on the backend and applied by the installed app without reinstalling.
+2. A server-driven screen/workflow change can be delivered remotely within the defined supported scope.
+3. Incompatible or invalid remote configuration is rejected and the last known-good configuration remains active.
+4. The app works safely when Render/network is unavailable, using cached configuration and native fallback behavior.
+5. Remote changes are authenticated, versioned, logged, reversible, and limited to explicitly supported capabilities.
+6. The documentation clearly states when a native APK update is still required.
+
+**Implementation boundary:** This is a planned architectural capability, not something the current bridge already provides. It requires deliberate Android app and backend design; some future feature additions can be remote-only, but not every possible Android feature can be added remotely without an APK update.
