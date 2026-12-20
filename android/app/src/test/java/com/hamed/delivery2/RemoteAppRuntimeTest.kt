@@ -86,6 +86,11 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parseWorkflowSteps(steps).isSuccess)
     }
 
+    @Test fun acceptsSelectedHotspotNavigationWithoutDynamicIds() {
+        val steps = JSONArray().put(JSONObject().put("capability", "navigation.preview_selected"))
+        assertTrue(RemoteAppRuntime.parseWorkflowSteps(steps).isSuccess)
+    }
+
     @Test fun rejectsMissingRequiredArguments() {
         val json = validPackage()
         json.getJSONObject("workflows").put("open_map", JSONArray().put(
