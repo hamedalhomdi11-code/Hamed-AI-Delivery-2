@@ -3,7 +3,10 @@ package com.hamed.delivery2
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class RemoteConfigClientTest {
     @Test fun remoteWorkflowsAreLimitedToKnownSafeActions() {
@@ -15,6 +18,19 @@ class RemoteConfigClientTest {
         assertEquals(2,workflows.size)
         assertEquals("fit_route",workflows[0].action)
         assertEquals("show_dashboard",workflows[1].action)
+    }
+
+
+    @Test fun signedConfigIsAcceptedAndTamperingIsRejected() {
+        val token="device-token-for-test"
+        val bytes="""{"schema_version":1,"config_version":2}""".toByteArray(Charsets.UTF_8)
+        val payload=java.util.Base64.getEncoder().withoutPadding().encodeToString(bytes)
+        val mac=Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8),"HmacSHA256"))
+        val signature=mac.doFinal(bytes).joinToString("") { "%02x".format(it) }
+        assertEquals(2,RemoteConfigClient.verifyPayload(payload,signature,token)!!.optInt("config_version"))
+        assertNull(RemoteConfigClient.verifyPayload(payload,signature.dropLast(2)+"00",token))
+        assertNull(RemoteConfigClient.verifyPayload("not-base64","00",token))
     }
 
     @Test fun duplicateWorkflowIdsAreIgnored() {
