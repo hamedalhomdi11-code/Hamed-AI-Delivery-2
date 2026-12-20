@@ -685,6 +685,23 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledge(commandId,true,"Map follow mode resumed")
                 } else HamedBridgeClient.acknowledge(commandId,false,"Current location unavailable")
             }
+            "zoom_in", "zoom_out" -> {
+                val activeMap=map
+                if(activeMap==null) {
+                    HamedBridgeClient.acknowledge(commandId,false,"Map is unavailable")
+                } else {
+                    runCatching {
+                        val currentZoom=activeMap.cameraPosition.zoom
+                        val targetZoom=(currentZoom + if(action=="zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                        if(targetZoom==currentZoom) error("Zoom limit reached")
+                        activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                    }.onSuccess {
+                        HamedBridgeClient.acknowledge(commandId,true,"Map zoom changed without modifying route or follow state")
+                    }.onFailure {
+                        HamedBridgeClient.acknowledge(commandId,false,it.message ?: "Map zoom failed")
+                    }
+                }
+            }
             "show_dashboard" -> {
                 showPlaces=true
                 HamedBridgeClient.acknowledge(commandId,true,"Hotspot dashboard opened")
