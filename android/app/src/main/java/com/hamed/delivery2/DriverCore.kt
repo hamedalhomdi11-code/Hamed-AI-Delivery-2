@@ -218,6 +218,9 @@ class GpsMotionFilter {
     private var lastRawLon=0.0
     private var compassBearing:Float?=null
     private var compassTimestamp=0L
+    private var lastRejectionReason="not_evaluated"
+
+    @Synchronized fun lastRejectionReason():String = lastRejectionReason
 
     /** Feed Android's rotation-vector heading; stale readings are ignored automatically. */
     @Synchronized fun setCompassHeading(heading:Float,timeMillis:Long) {
@@ -225,9 +228,19 @@ class GpsMotionFilter {
     }
 
     @Synchronized fun update(rawLatitude:Double,rawLongitude:Double,accuracy:Float,timeMillis:Long,rawBearing:Float?=null,rawSpeed:Float?=null):FilteredGpsFix? {
-        if(!rawLatitude.isFinite() || !rawLongitude.isFinite() || rawLatitude !in -90.0..90.0 || rawLongitude !in -180.0..180.0) return null
-        if(!accuracy.isFinite() || accuracy<=0f || accuracy>45f) return null
-        if(initialized && timeMillis<=lastTime) return null
+        if(!rawLatitude.isFinite() || !rawLongitude.isFinite() || rawLatitude !in -90.0..90.0 || rawLongitude !in -180.0..180.0) {
+            lastRejectionReason="invalid_coordinates"; return null
+        }
+        if(!accuracy.isFinite() || accuracy<=0f) {
+            lastRejectionReason="invalid_accuracy"; return null
+        }
+        if(accuracy>45f) {
+            lastRejectionReason="accuracy_over_limit"; return null
+        }
+        if(initialized && timeMillis<=lastTime) {
+            lastRejectionReason="non_increasing_fix_time"; return null
+        }
+        lastRejectionReason="accepted"
         if(!initialized) {
             initialized=true;latitude=rawLatitude;longitude=rawLongitude
             bearing=rawBearing ?: 0f
@@ -243,7 +256,9 @@ class GpsMotionFilter {
         // Reject physically implausible fixes at every interval, not only sub-4s
         // intervals. Never publish a stale coordinate with a fresh timestamp.
         val plausibleDistance=maxOf(22.0,(expectedSpeed+12.0)*dt+uncertainty*1.5+8.0)
-        if(measured>plausibleDistance) return null
+        if(measured>plausibleDistance) {
+            lastRejectionReason="implausible_motion_jump"; return null
+        }
 
         // Predict from the current motion state, then correct only beyond the
         // accuracy-dependent noise band. A reported stop freezes GPS wander.
