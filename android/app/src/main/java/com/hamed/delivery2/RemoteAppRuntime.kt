@@ -173,6 +173,36 @@ object RemoteAppRuntime {
     fun workflow(packageData: ScreenPackage, id: String): List<WorkflowStep>? =
         packageData.workflows[id]?.map { WorkflowStep(it.capability, JSONObject(it.arguments.toString())) }
 
+    data class WorkflowExecutionResult(
+        val completedSteps: Int,
+        val failedStep: Int?,
+        val failedCapability: String?
+    ) {
+        val success: Boolean get() = failedStep == null
+    }
+
+    /**
+     * Executes only a previously parsed workflow. The host supplies the dispatcher;
+     * execution stops on the first rejected capability and reports the exact step.
+     */
+    fun executeWorkflow(
+        packageData: ScreenPackage,
+        workflowId: String,
+        dispatch: (String, JSONObject) -> Boolean
+    ): WorkflowExecutionResult {
+        val steps = workflow(packageData, workflowId)
+            ?: return WorkflowExecutionResult(0, 0, null)
+        var completed = 0
+        steps.forEachIndexed { index, step ->
+            val accepted = runCatching {
+                dispatch(step.capability, JSONObject(step.arguments.toString()))
+            }.getOrDefault(false)
+            if (!accepted) return WorkflowExecutionResult(completed, index, step.capability)
+            completed++
+        }
+        return WorkflowExecutionResult(completed, null, null)
+    }
+
     /** Stable registry exposed to the bridge so authoring tools can discover host features. */
     fun capabilityRegistry(): JSONArray = JSONArray().apply {
         capabilityArguments.forEach { (id, spec) ->
