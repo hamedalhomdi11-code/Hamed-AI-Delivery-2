@@ -82,6 +82,9 @@ jobs:
           set -euo pipefail
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeClient.kt
+          test -s android/app/src/main/java/com/hamed/delivery2/RemoteClusterRanking.kt
+          grep -q 'RemoteClusterRanking.rank' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"local_preference"' android/app/src/main/java/com/hamed/delivery2/RemoteRuleEngine.kt
           test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
           test -s android/app/src/test/java/com/hamed/delivery2/RemoteAppRuntimeTest.kt
           grep -q '"execute_remote_workflow" ->' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
