@@ -252,6 +252,19 @@ private fun HamedDriverApp() {
     var autoMode by remember { mutableStateOf(prefs.getBoolean("auto_mode",true)) }
     var followMe by remember { mutableStateOf(true) }
     var showPlaces by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diagnosticEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var diagnosticsLoading by remember { mutableStateOf(false) }
+    var diagnosticsPaused by remember { mutableStateOf(GpsBlackBox.isPaused(context)) }
+    var confirmDiagnosticReset by remember { mutableStateOf(false) }
+    fun refreshDiagnostics() {
+        scope.launch {
+            diagnosticsLoading=true
+            diagnosticEvents=runCatching { withContext(Dispatchers.IO) { GpsBlackBox.readEvents(context, 500) } }.getOrDefault(emptyList())
+            diagnosticsPaused=GpsBlackBox.isPaused(context)
+            diagnosticsLoading=false
+        }
+    }
     var excludedUntil by remember {
         mutableStateOf(runCatching {
             val saved=JSONObject(prefs.getString("excluded_until","{}") ?: "{}")
@@ -820,6 +833,10 @@ private fun HamedDriverApp() {
                     LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
+                        GlowButton("⌁",if(arabic) "تشخيص الصندوق الأسود" else "Black Box diagnostics") {
+                            showDiagnostics=true
+                            refreshDiagnostics()
+                        }
                         if(workActive && !orderActive) GlowButton("⇄",if(arabic) "تبديل التجمع" else "Switch hotspot") {
                             routeRequestToken+=1;busy=false
                             val current=target
@@ -906,6 +923,67 @@ private fun HamedDriverApp() {
                 )
                 Text("OpenFreeMap · © OpenStreetMap contributors · Overture Maps Foundation · ODbL",color=Soft.copy(alpha=.7f),fontSize=9.sp,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
             }
+            if(showDiagnostics) Dialog(onDismissRequest={showDiagnostics=false}) {
+                Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth().heightIn(max=680.dp)) {
+                    Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text(if(arabic) "الصندوق الأسود والتشخيص" else "Black Box diagnostics",color=White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                        Text(
+                            if(arabic) "السجلات مشفرة ومحفوظة محلياً فقط. لا يتم جمع الصوت أو الرسائل أو محتوى التطبيقات الأخرى." else "Events are encrypted and stored locally only. Audio, messages and other-app content are not collected.",
+                            color=Soft,fontSize=11.sp
+                        )
+                        Text(
+                            if(diagnosticsPaused) (if(arabic) "التسجيل متوقف مؤقتاً" else "Recording paused")
+                            else (if(arabic) "التسجيل يعمل · ${diagnosticEvents.size} حدث مقروء" else "Recording active · ${diagnosticEvents.size} events read"),
+                            color=if(diagnosticsPaused) Color(0xFFFFC36B) else Lime,fontSize=12.sp
+                        )
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            Button(onClick={
+                                diagnosticsPaused=!diagnosticsPaused
+                                GpsBlackBox.setPaused(context,diagnosticsPaused)
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(diagnosticsPaused) (if(arabic) "استئناف التسجيل" else "Resume") else (if(arabic) "إيقاف مؤقت" else "Pause"))
+                            }
+                            OutlinedButton(onClick={refreshDiagnostics()},modifier=Modifier.weight(1f),enabled=!diagnosticsLoading) {
+                                Text(if(diagnosticsLoading) (if(arabic) "جارٍ القراءة..." else "Loading...") else (if(arabic) "تحديث السجلات" else "Refresh"))
+                            }
+                        }
+                        val counts=diagnosticEvents.groupingBy { it.optString("type","unknown") }.eachCount()
+                        Text(if(arabic) "ملخص الأحداث: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" }
+                            else "Event summary: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" },
+                            color=Cyan,fontSize=10.sp)
+                        LazyColumn(Modifier.weight(1f,true),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            items(diagnosticEvents.takeLast(30).asReversed(),key={it.optLong("sequence")}) { event ->
+                                Surface(color=Night.copy(alpha=.55f),shape=RoundedCornerShape(10.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(9.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                        Text("${event.optString("type")}  #${event.optLong("sequence")}",color=White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
+                                        Text(event.optString("reason",event.optJSONObject("details")?.optString("event").orEmpty()),color=Soft,fontSize=10.sp,maxLines=2)
+                                        Text(event.optLong("event_time_ms").let { if(it>0) java.text.DateFormat.getTimeInstance().format(java.util.Date(it)) else "" },color=Soft.copy(alpha=.7f),fontSize=9.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
+                                Text(if(arabic) "مسح السجلات" else "Erase logs")
+                            }
+                            TextButton(onClick={showDiagnostics=false},modifier=Modifier.weight(1f)) {
+                                Text(if(arabic) "إغلاق" else "Close")
+                            }
+                        }
+                    }
+                }
+            }
+            if(confirmDiagnosticReset) AlertDialog(
+                onDismissRequest={confirmDiagnosticReset=false},
+                title={Text(if(arabic) "مسح سجلات التشخيص؟" else "Erase diagnostic logs?")},
+                text={Text(if(arabic) "سيتم حذف سجل الصندوق الأسود المحفوظ على هذا الهاتف نهائياً." else "This permanently deletes the local Black Box log from this phone.")},
+                confirmButton={TextButton(onClick={
+                    GpsBlackBox.reset(context)
+                    diagnosticEvents=emptyList()
+                    confirmDiagnosticReset=false
+                }) { Text(if(arabic) "مسح" else "Erase") }},
+                dismissButton={TextButton(onClick={confirmDiagnosticReset=false}) { Text(if(arabic) "إلغاء" else "Cancel") }}
+            )
             if(showBridgePair) Dialog(onDismissRequest={ if(!bridgeToken.isNullOrBlank()) showBridgePair=false }) {
                 Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
