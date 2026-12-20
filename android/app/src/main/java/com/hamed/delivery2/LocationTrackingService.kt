@@ -117,15 +117,33 @@ class LocationTrackingService : Service() {
         requestStartedAtMillis = System.currentTimeMillis()
         val callback = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                // Ignore cached/historical callbacks delivered before this tracking session began.
-                if (location.time < requestStartedAtMillis) return
-                if (location.isFromMockProvider) return
+                // Record every raw fix before any rejection or filtering decision.
+                GpsBlackBox.recordRawFix(this@LocationTrackingService, location, requestStartedAtMillis)
+                if (location.time < requestStartedAtMillis) {
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "stale_before_session")
+                    return
+                }
+                if (location.isFromMockProvider) {
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "mock_provider")
+                    return
+                }
                 val rawAccuracy = if (location.hasAccuracy()) location.accuracy else 999f
                 val filtered = gpsFilter.update(
                     location.latitude, location.longitude, rawAccuracy, location.time,
                     if (location.hasBearing()) location.bearing else null,
                     if (location.hasSpeed()) location.speed else null
-                ) ?: return
+                )
+                if (filtered == null) {
+                    val reason = when {
+                        !location.hasAccuracy() -> "missing_accuracy"
+                        !rawAccuracy.isFinite() || rawAccuracy <= 0f -> "invalid_accuracy"
+                        rawAccuracy > 45f -> "accuracy_over_limit"
+                        else -> "motion_filter_rejected"
+                    }
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, reason)
+                    return
+                }
+                GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, true, "accepted_by_motion_filter")
                 prefs.edit()
                     .putString("lat", filtered.latitude.toString())
                     .putString("lon", filtered.longitude.toString())
