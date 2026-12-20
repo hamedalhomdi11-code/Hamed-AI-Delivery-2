@@ -70,7 +70,7 @@ object RemoteAppRuntime {
             val screen = screenArray.getJSONObject(i)
             val id = screen.getString("id")
             require(validId(id) && !screens.containsKey(id)) { "Invalid or duplicate screen id" }
-            val root = parseNode(screen, "screens[$i]", 0) { count++ }
+            val root = parseNode(screen, "screens[$i]", 0) { count++; require(count <= MAX_NODES) { "Package exceeds maximum UI node count" } }
             require(root.type == NodeType.SCREEN) { "Each screen root must be screen" }
             screens[id] = root
         }
