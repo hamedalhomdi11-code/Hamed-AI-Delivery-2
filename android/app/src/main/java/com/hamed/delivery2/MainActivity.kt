@@ -1084,8 +1084,9 @@ private fun HamedDriverApp() {
                         )
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                             Button(onClick={
-                                diagnosticsPaused=!diagnosticsPaused
-                                GpsBlackBox.setPaused(context,diagnosticsPaused)
+                                val nextPaused=!diagnosticsPaused
+                                GpsBlackBox.setPaused(context,nextPaused)
+                                diagnosticsPaused=GpsBlackBox.isPaused(context)
                             },modifier=Modifier.weight(1f)) {
                                 Text(if(diagnosticsPaused) (if(arabic) "استئناف التسجيل" else "Resume") else (if(arabic) "إيقاف مؤقت" else "Pause"))
                             }
@@ -1095,8 +1096,9 @@ private fun HamedDriverApp() {
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick={
-                                learningPaused=!learningPaused
-                                ClusterLearningStore.setPaused(learningPaused)
+                                val nextPaused=!learningPaused
+                                ClusterLearningStore.setPaused(nextPaused)
+                                learningPaused=ClusterLearningStore.isPaused()
                             },modifier=Modifier.weight(1f)) {
                                 Text(if(learningPaused) (if(arabic) "استئناف التعلم" else "Resume learning") else (if(arabic) "إيقاف التعلم" else "Pause learning"))
                             }
