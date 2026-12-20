@@ -250,6 +250,7 @@ private fun HamedDriverApp() {
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     var autoMode by remember { mutableStateOf(prefs.getBoolean("auto_mode",true)) }
+    var economyMode by remember { mutableStateOf(prefs.getBoolean("economy_mode",false)) }
     var followMe by remember { mutableStateOf(true) }
     var showPlaces by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -843,6 +844,12 @@ private fun HamedDriverApp() {
                     LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
+                        GlowButton("eco",if(arabic) (if(economyMode) "إيقاف وضع التوفير" else "وضع توفير الموارد") else (if(economyMode) "Disable economy mode" else "Economy mode")) {
+                            economyMode=!economyMode
+                            prefs.edit().putBoolean("economy_mode",economyMode).apply()
+                            if(DriverLocation.tracking) DriverLocation.start(context)
+                            status=if(arabic) (if(economyMode) "تم تفعيل توفير الطاقة؛ تحديث GPS أبطأ" else "تم إيقاف وضع التوفير؛ GPS بالدقة المعتادة") else (if(economyMode) "Economy mode enabled; lower GPS sampling rate" else "Economy mode disabled; normal GPS sampling")
+                        }
                         GlowButton("⌁",if(arabic) "تشخيص الصندوق الأسود" else "Black Box diagnostics") {
                             showDiagnostics=true
                             refreshDiagnostics()
