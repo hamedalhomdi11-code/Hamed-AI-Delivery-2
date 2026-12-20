@@ -16,7 +16,7 @@ import java.net.URLDecoder
 
 data class FoodPlace(val id:String,val name:String,val latitude:Double,val longitude:Double,val kind:String,val cuisine:String="",val openingHours:String="",val deliveryCapable:Boolean=false,val takeawayCapable:Boolean=false,val priorityTier:Int=3,val brandId:String="")
 data class RiyadhNeighborhood(val id:String,val name:String,val latitude:Double,val longitude:Double,val kind:String)
-data class RestaurantCluster(val id:String,val latitude:Double,val longitude:Double,val places:List<FoodPlace>,val score:Double,val neighborhood:String="",val radiusMeters:Double=0.0,val clusterName:String="") {
+data class RestaurantCluster(val id:String,val latitude:Double,val longitude:Double,val places:List<FoodPlace>,val score:Double,val neighborhood:String="",val radiusMeters:Double=0.0,val clusterName:String="",val estimatedDriveMinutes:Double=0.0,val rankingEvidence:String="") {
     val count:Int get()=places.size
     val label:String get()=clusterName.ifBlank { neighborhood.ifBlank { places.firstOrNull()?.name?.let { "$it + ${count-1}" } ?: "تجمع مطاعم" } }
 }
@@ -88,8 +88,14 @@ object DriverDatabase {
     fun restaurantClusters(originLat:Double,originLon:Double,excluded:Set<String>):List<RestaurantCluster> {
         return cachedClusters.asSequence().filter { it.id !in excluded }.map { cluster ->
             val distance=ClusterEngine.distance(originLat,originLon,cluster.latitude,cluster.longitude)
-            val score=CourierRules.priorityHotspotScore(cluster.places,cluster.radiusMeters,distance)
-            cluster.copy(score=score)
+            val estimatedDriveMinutes=CourierRules.estimateUrbanDriveMinutes(distance)
+            val opportunity=CourierRules.priorityHotspotPotentialScore(cluster.places,cluster.radiusMeters)
+            // Distance-derived urban ETA is explicitly an estimate, not live traffic or a routed ETA.
+            val timeAdjustedScore=opportunity/(1.0+estimatedDriveMinutes/18.0)
+            val tier1=cluster.places.count { it.priorityTier==1 }
+            val tier2=cluster.places.count { it.priorityTier==2 }
+            cluster.copy(score=timeAdjustedScore,estimatedDriveMinutes=estimatedDriveMinutes,
+                rankingEvidence="mapped_places=${cluster.count}; tier1=${tier1}; tier2=${tier2}; straight_distance_m=${distance.toInt()}; estimated_drive_min=${estimatedDriveMinutes.toInt()}; no_live_demand")
         }.sortedByDescending { it.score }.toList()
     }
     private fun loadRestaurantClusters(db:SQLiteDatabase):List<RestaurantCluster> {
@@ -357,7 +363,7 @@ object CourierRules {
      * Tier 1/2 brands can outweigh a nearer cluster of unclassified venues, while distance,
      * compactness and cluster size remain in the base score.
      */
-    fun priorityHotspotScore(places:List<FoodPlace>,radiusMeters:Double,distanceMeters:Double):Double {
+    fun priorityHotspotPotentialScore(places:List<FoodPlace>,radiusMeters:Double):Double {
         if(places.isEmpty()) return 0.0
         val tier1=places.count { it.priorityTier==1 }
         val tier2=places.count { it.priorityTier==2 }
@@ -366,8 +372,19 @@ object CourierRules {
             .map { it.brandId }.distinct().size
         val distinctBonus=(knownBrands-1).coerceAtLeast(0)*0.35
         val multiplier=1.0+tier1*2.5+tier2*1.25+tier3*0.10+distinctBonus
-        return hotspotScore(places.size,radiusMeters,distanceMeters)*multiplier
+        val density=ln(places.size.toDouble()+1.0)
+        val compactness=1.0/(1.0+(radiusMeters/300.0).coerceAtLeast(0.0))
+        return density*compactness*multiplier*1000.0
     }
+
+    fun estimateUrbanDriveMinutes(straightDistanceMeters:Double):Double {
+        if(!straightDistanceMeters.isFinite() || straightDistanceMeters<0.0) return Double.MAX_VALUE
+        val estimatedRoadDistance=straightDistanceMeters*1.28
+        return estimatedRoadDistance/(22_000.0/60.0)
+    }
+
+    fun priorityHotspotScore(places:List<FoodPlace>,radiusMeters:Double,distanceMeters:Double):Double =
+        priorityHotspotPotentialScore(places,radiusMeters)/(1.0+estimateUrbanDriveMinutes(distanceMeters)/18.0)
 }
 
 object ClusterEngine {
