@@ -11,12 +11,14 @@ class RemoteConfigClientTest {
         val rows=listOf(
             mapOf("id" to "fit","action" to "fit_route","label_ar" to "اعرض","label_en" to "Fit"),
             mapOf("id" to "bad","action" to "execute_shell","label_ar" to "خطر","label_en" to "Unsafe"),
-            mapOf("id" to "dashboard","action" to "show_dashboard","label_ar" to "لوحة","label_en" to "Dashboard")
+            mapOf("id" to "dashboard","action" to "show_dashboard","label_ar" to "لوحة","label_en" to "Dashboard"),
+            mapOf("id" to "zoom","action" to "zoom_in","label_ar" to "تكبير","label_en" to "Zoom in")
         )
         val workflows=RemoteWorkflowPolicy.validate(rows)
-        assertEquals(2,workflows.size)
+        assertEquals(3,workflows.size)
         assertEquals("fit_route",workflows[0].action)
         assertEquals("show_dashboard",workflows[1].action)
+        assertEquals("zoom_in",workflows[2].action)
     }
 
     @Test fun safeDiagnosticSelfCheckIsAnAllowedRemoteWorkflow() {
