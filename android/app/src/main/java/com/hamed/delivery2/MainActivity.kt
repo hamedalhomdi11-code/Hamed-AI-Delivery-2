@@ -227,6 +227,8 @@ private fun HamedDriverApp() {
     var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
     var remoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.cached(context,it) }) }
     var stagedRemoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.staged(context,it) }) }
+    var remoteRuntimeExperience by remember { mutableStateOf(bridgeToken?.let { RemoteAppRuntimeClient.cached(context,it) }) }
+    var stagedRemoteRuntimeExperience by remember { mutableStateOf(bridgeToken?.let { RemoteAppRuntimeClient.staged(context,it) }) }
     var remoteExperienceActive by remember { mutableStateOf(remoteExperience?.replaceHome == true) }
     var showRemoteExperiencePreview by remember { mutableStateOf(false) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
@@ -1244,9 +1246,13 @@ private fun HamedDriverApp() {
         if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
         remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
         stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+        remoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.cached(context,token) }
+        stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
         while(true) {
             val staged=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+            val runtime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
             if(staged!=null) stagedRemoteExperience=staged
+            if(runtime!=null) stagedRemoteRuntimeExperience=runtime
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
