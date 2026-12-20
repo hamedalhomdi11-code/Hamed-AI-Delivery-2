@@ -471,11 +471,12 @@ This is an implementation record, not a completion claim.
 - **Fix:** added the explicit return and then added audit recording for stage/activate/rollback.
 - **Verification:** run `50655412901` for commit `72913023` succeeded. The later audit and acknowledgement commits are still being verified.
 
-#### Failure 5 — remote timer action commits were tested before the dependent UI/host changes had all landed
+#### Failure 5 — repeated CI runs continued to hit the staged activation return error
 
-- **Actual:** intermediate Android CI runs `50655307061`, `50655311592`, and `50655371235` failed while timer actions were being added in separate commits; the failures were in the same transient compile/dependency window, not evidence of a completed timer test.
-- **Fix:** completed the app-side timer command handler, the UI workflow action handler, and both allowlists; a later run `50655567321` succeeded including timer policy tests.
-- **Verification:** the successful run verifies compilation/tests at its own commit only; the latest acknowledgement/route changes still require CI.
+- **Actual:** runs `50655307061`, `50655311592`, and `50655371235` all failed Kotlin compilation at `RemoteExperienceClient.kt:99` with the same `Missing return statement` error. These were repeated manifestations of Failure 4, not timer-specific defects.
+- **Cause:** the explicit-return fix had not yet reached the source snapshot used by those runs.
+- **Fix:** commit `72913023` added the explicit return. The timer action code was subsequently compiled and its policy tests passed in run `50655567321`.
+- **Verification:** run `50655412901` passed after the return fix; run `50655567321` passed the timer policy changes. Later acknowledgement/route changes still require CI.
 
 ### Remaining limitations
 
