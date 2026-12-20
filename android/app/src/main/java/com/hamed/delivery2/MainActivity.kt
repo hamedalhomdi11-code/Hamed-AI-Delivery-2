@@ -215,7 +215,9 @@ private fun HamedDriverApp() {
     var remoteConfig by remember { mutableStateOf(bridgeToken?.let { RemoteConfigClient.cached(context,it) }) }
     var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
     var remoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.cached(context,it) }) }
+    var stagedRemoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.staged(context,it) }) }
     var remoteExperienceActive by remember { mutableStateOf(remoteExperience?.replaceHome == true) }
+    var showRemoteExperiencePreview by remember { mutableStateOf(false) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
@@ -907,12 +909,10 @@ private fun HamedDriverApp() {
         val token=bridgeToken
         if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
         remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
+        stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
         while(true) {
-            val fresh=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
-            if(fresh!=null) {
-                remoteExperience=fresh
-                if(fresh.replaceHome) remoteExperienceActive=true
-            }
+            val staged=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+            if(staged!=null) stagedRemoteExperience=staged
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
@@ -1463,16 +1463,39 @@ private fun HamedDriverApp() {
             if(remoteExperienceActive && remoteExperience!=null) {
                 RemoteExperienceHost(
                     experience=remoteExperience!!,
+                    isStaged=false,
+                    onActivate={},
                     onClose={ remoteExperienceActive=false },
                     onCapability={ capability -> runRemoteWorkflow(capability) }
                 )
-            } else if(remoteExperience!=null && !showBridgePair) {
+            } else if(showRemoteExperiencePreview && (stagedRemoteExperience ?: remoteExperience)!=null) {
+                RemoteExperienceHost(
+                    experience=(stagedRemoteExperience ?: remoteExperience)!!,
+                    isStaged=stagedRemoteExperience!=null,
+                    onActivate={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank() && stagedRemoteExperience!=null) {
+                            scope.launch {
+                                val activated=withContext(Dispatchers.IO) { RemoteExperienceClient.activateStaged(context,token) }
+                                if(activated!=null) {
+                                    remoteExperience=activated
+                                    stagedRemoteExperience=null
+                                    showRemoteExperiencePreview=false
+                                    remoteExperienceActive=activated.replaceHome
+                                }
+                            }
+                        }
+                    },
+                    onClose={ showRemoteExperiencePreview=false },
+                    onCapability={ capability -> runRemoteWorkflow(capability) }
+                )
+            } else if((stagedRemoteExperience ?: remoteExperience)!=null && !showBridgePair) {
                 Surface(
                     modifier=Modifier.align(Alignment.TopStart).statusBarsPadding().padding(10.dp),
                     color=Deep.copy(alpha=0.94f), shape=RoundedCornerShape(14.dp)
                 ) {
-                    TextButton(onClick={ remoteExperienceActive=true },modifier=Modifier.padding(horizontal=4.dp)) {
-                        Text(if(arabic) "تجربة واجهة عن بُعد" else "Remote experience",color=Cyan,fontSize=12.sp)
+                    TextButton(onClick={ showRemoteExperiencePreview=true },modifier=Modifier.padding(horizontal=4.dp)) {
+                        Text(if(arabic) (if(stagedRemoteExperience!=null) "معاينة تحديث الواجهة" else "تجربة واجهة عن بُعد") else (if(stagedRemoteExperience!=null) "Preview remote update" else "Remote experience"),color=Cyan,fontSize=12.sp)
                     }
                 }
             }
