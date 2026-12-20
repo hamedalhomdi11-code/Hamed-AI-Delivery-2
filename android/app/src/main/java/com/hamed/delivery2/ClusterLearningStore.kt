@@ -16,7 +16,10 @@ object ClusterLearningStore {
         appContext = context.applicationContext
     }
 
-    fun isPaused(): Boolean = prefs()?.getBoolean("paused", false) ?: true
+    fun isPaused(): Boolean {
+        val p = prefs() ?: return true
+        return p.getBoolean("paused", false) || !p.getBoolean("remote_enabled", true)
+    }
 
     fun setPaused(paused: Boolean) {
         prefs()?.edit()?.putBoolean("paused", paused)?.apply()
