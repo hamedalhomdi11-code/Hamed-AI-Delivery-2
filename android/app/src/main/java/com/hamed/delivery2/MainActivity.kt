@@ -415,6 +415,23 @@ private fun HamedDriverApp() {
             "get_device_time" -> {
                 status=java.time.OffsetDateTime.now().toString()+" · "+java.time.ZoneId.systemDefault().id
             }
+            "start_wait_timer" -> {
+                val selected=target
+                if(workActive && autoMode && !orderActive && !externalNavigationActive && selected!=null) {
+                    if(targetArrivalAt==0L) {
+                        targetArrivalAt=System.currentTimeMillis()
+                        dwellSecondsLeft=300
+                    }
+                    status=if(arabic) "بدأ عداد الانتظار خمس دقائق" else "Five-minute wait timer started"
+                } else {
+                    status=if(arabic) "فعّل وضع العمل وحدد تجمعاً أولاً" else "Start work mode and select a hotspot first"
+                }
+            }
+            "stop_wait_timer" -> {
+                targetArrivalAt=0L
+                dwellSecondsLeft=300
+                status=if(arabic) "تم إيقاف عداد الانتظار" else "Wait timer stopped"
+            }
             "get_device_diagnostics" -> {
                 val battery=context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                 val pct=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
