@@ -68,6 +68,25 @@ class RemoteExperiencePolicyTest {
         assertNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
+    @Test fun acceptsOnlyDeclaredHostCapabilities() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("loc", "button", text = "location", action = "get_device_location"),
+                RemoteUiNode("time", "button", text = "time", action = "get_device_time")
+            ))
+        ))
+        assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
+    @Test fun rejectsUnknownButtonCapability() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("unknown", "button", text = "unknown", action = "install_native_apk")
+            ))
+        ))
+        assertNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
     @Test fun rejectsDuplicateScreenIds() {
         val pkg = validPackage().copy(screens = listOf(
             validPackage().screens.first(),
