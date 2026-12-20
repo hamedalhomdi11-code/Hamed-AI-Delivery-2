@@ -91,6 +91,8 @@ jobs:
           grep -q 'map_zoom must be between 3 and 20.5' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           grep -q '"navigation.start_route"' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           grep -q '"navigation.preview_route"' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"hotspots.select" -> {' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'hotspots.select' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           grep -q 'fun parseWorkflowSteps' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
       - name: Run unit tests and build signed release APKs
         working-directory: android
