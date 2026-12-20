@@ -10,7 +10,10 @@ import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
@@ -29,9 +32,16 @@ object GpsBlackBox {
     private const val MAX_BYTES = 1_572_864L
     private const val TARGET_BYTES_AFTER_TRIM = 786_432L
     private const val IV_BYTES = 12
-    private val writer = Executors.newSingleThreadExecutor()
+    private val droppedEvents = AtomicLong(0L)
+    private val writer = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(512),
+        ThreadFactory { task -> Thread(task, "hamed-gps-blackbox").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
     private val sessionId = UUID.randomUUID().toString()
     private val sequence = AtomicLong(0L)
+
+    fun droppedEventCount(): Long = droppedEvents.get()
 
     fun recordRawFix(context: Context, fix: Location, requestStartedAtMillis: Long) {
         val reason = when {
@@ -100,7 +110,7 @@ object GpsBlackBox {
     /** Must be called from an IO dispatcher; waits for queued writes before reading. */
     fun readEvents(context: Context, limit: Int = 1000): List<JSONObject> {
         val app = context.applicationContext
-        return writer.submit<List<JSONObject>> {
+        return runCatching { writer.submit<List<JSONObject>> {
             val file = File(app.filesDir, FILE_NAME)
             if (!file.exists()) return@submit emptyList()
             val key = getExistingKey() ?: return@submit emptyList()
@@ -111,14 +121,16 @@ object GpsBlackBox {
                     .toList()
                     .takeLast(limit.coerceIn(1, 10_000))
             }
-        }.get(20, TimeUnit.SECONDS)
+        }.get(20, TimeUnit.SECONDS) }.getOrDefault(emptyList())
     }
 
     fun reset(context: Context) {
         val app = context.applicationContext
-        writer.execute {
-            runCatching { File(app.filesDir, FILE_NAME).delete() }
-            sequence.set(0L)
+        runCatching {
+            writer.execute {
+                runCatching { File(app.filesDir, FILE_NAME).delete() }
+                sequence.set(0L)
+            }
         }
     }
 
@@ -129,13 +141,15 @@ object GpsBlackBox {
         .put("sequence", sequence.incrementAndGet())
         .put("event_time_ms", System.currentTimeMillis())
         .put("elapsed_realtime_ms", SystemClock.elapsedRealtime())
+        .put("dropped_events_before", droppedEvents.get())
 
     private fun enqueue(context: Context, event: JSONObject) {
         val app = context.applicationContext
         if (isPaused(app)) return
-        writer.execute {
-            runCatching {
-                val encryptedLine = encrypt(event.toString(), getOrCreateKey()) + "\n"
+        try {
+            writer.execute {
+                runCatching {
+                    val encryptedLine = encrypt(event.toString(), getOrCreateKey()) + "\n"
                 val file = File(app.filesDir, FILE_NAME)
                 file.parentFile?.mkdirs()
                 if (file.exists() && file.length() + encryptedLine.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
@@ -145,8 +159,11 @@ object GpsBlackBox {
                     ) lines.removeAt(0)
                     file.writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"), Charsets.UTF_8)
                 }
-                file.appendText(encryptedLine, Charsets.UTF_8)
+                    file.appendText(encryptedLine, Charsets.UTF_8)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            droppedEvents.incrementAndGet()
         }
     }
 
