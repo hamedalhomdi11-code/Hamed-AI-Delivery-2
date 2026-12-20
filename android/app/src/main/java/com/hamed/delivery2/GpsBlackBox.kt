@@ -160,7 +160,7 @@ object GpsBlackBox {
                     file.writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"), Charsets.UTF_8)
                 }
                     file.appendText(encryptedLine, Charsets.UTF_8)
-                }
+                }.onFailure { droppedEvents.incrementAndGet() }
             }
         } catch (_: RejectedExecutionException) {
             droppedEvents.incrementAndGet()
