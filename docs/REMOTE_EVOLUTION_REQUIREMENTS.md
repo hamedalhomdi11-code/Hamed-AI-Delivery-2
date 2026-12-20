@@ -561,3 +561,40 @@ This is an implementation record, not a completion claim.
 - **Fix:** moved both tests inside `RemoteConfigClientTest` in commit `662d757b`.
 - **Acceptance test:** rerun the complete Android CI workflow and verify JUnit discovers and passes the full test class.
 - **Status:** source fix committed; verification pending run `50658184351`.
+
+
+## Scope decision and verification update — 2026-12-20 (user-confirmed)
+
+The user explicitly confirmed the following cost/privacy constraints for completion of the current delivery:
+- Do not create a paid service, private object store, new hosted database, or other billable resource.
+- Screenshot capture/upload/storage is not required for this delivery and is excluded from the active acceptance scope. Keep the gateway capability explicitly marked `not_implemented`; do not capture or upload screenshots.
+- Keep diagnostics local and bounded on-device, and keep only non-sensitive configuration/code in the public Android repository. Do not commit coordinates, pairing credentials, device identifiers, personal data, or screenshots.
+- Do not treat a debug/test APK as the final deliverable. The user will perform physical-phone field testing after a verified final APK is prepared.
+
+This is a user-approved scope change for screenshots and central artifact storage; it does not mean those features were implemented. The original requirement remains documented above for traceability.
+
+### Confirmed phase-2 source and CI state
+
+- Android phase-2 branch: `feature/promise-runtime-phase2`.
+- Android head commit: `662d757bda5e36d7d6301d350c1b75395a9113e5`.
+- Android CI run `50658184351`: completed successfully on 2026-12-20. The workflow includes the Android unit-test/build and APK/package/signature/database verification steps configured by the repository workflow. This is CI evidence only; it is not a physical-device acceptance test and does not establish that the final signed release APK has been built or delivered.
+- The phase-2 implementation includes bounded remote ranking parameters, a bounded safe multi-step UI/map workflow, and a local 20-entry configuration audit history.
+- The Android command handler has typed responses for precise location (permission/freshness/accuracy/timestamp/provider), device-local time, and approved diagnostics. These code paths still require end-to-end verification through the paired phone and assistant relay.
+- Gateway phase-2 PR #4 remains a draft/open change. Its capability registry explicitly reports screenshot capture as `not_implemented` and native feature-module installation as `limited`. Do not claim either capability is fully supported or deployed merely because CI passed.
+
+### Remaining completion gates — not yet verified
+
+1. Review and integrate the Android and gateway phase-2 changes only after their full diffs and CI/deployment state are checked; do not merge a draft solely because one CI run passed.
+2. Verify the gateway phase-2 config and capability registry are actually present in the Render production deployment before describing remote config v4 as live.
+3. Verify the assistant relay end-to-end with a paired physical phone for fresh GPS, device-local time, diagnostics, route preview, route acknowledgement, remote timer, safe map controls, and rollback. Include permission-denied, stale-GPS, offline-phone, and backend-unavailable cases.
+4. Add/execute host-side tests for remote package schema/signature rejection, compatibility bounds, staged activation, health-gate rollback, and offline recovery; retain a last-known-good experience on every failed update.
+5. Validate that remote UI packages can replace the in-app navigation/screen composition and expose only precompiled, allowlisted host actions. New arbitrary native Android code, privileged APIs, or a different application package must use a properly signed OS-managed APK update and any required user approval.
+6. Produce a release-signed APK only after the above repository/CI gates are satisfied, then verify its package name, signing certificate, version, and embedded Riyadh database. Physical field acceptance remains for the user after delivery.
+
+### Truthful capability boundary
+
+The current remote experience is a signed declarative UI package rendered by the installed Android host, combined with precompiled allowlisted actions and remotely configurable ranking/workflow data. It can evolve the in-app experience within those supported components. It is not an unrestricted plugin runtime and cannot safely download and execute arbitrary native code. The Android platform boundary in this document remains mandatory.
+
+### Current status
+
+Phase-2 source changes and the cited Android CI run are confirmed. The screenshot work is intentionally excluded by the user's instruction. Production gateway deployment, paired-phone end-to-end acceptance, final release signing, and final APK delivery remain open; therefore the promise file is not yet complete.
