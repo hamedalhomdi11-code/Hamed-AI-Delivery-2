@@ -55,15 +55,12 @@ class LocationTrackingService : Service() {
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        val economyMode = getSharedPreferences("driver_core", Context.MODE_PRIVATE).getBoolean("economy_mode", false)
-        rotationSensor?.let {
-            sensorManager?.registerListener(rotationListener, it,
-                if (economyMode) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME)
-        }
+        configureRotationSensor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startAsForeground()
+        configureRotationSensor()
         GpsBlackBox.recordNavigationEvent(this, "app_health", org.json.JSONObject().put("event", "location_service_started").put("sdk", Build.VERSION.SDK_INT))
         beginLocationUpdates()
         return START_STICKY
@@ -206,6 +203,13 @@ class LocationTrackingService : Service() {
             prefs.edit().putBoolean("tracking_active", false).putString("location_error", "LOCATION_PERMISSION_DENIED").apply()
             stopSelf()
         }
+    }
+
+    private fun configureRotationSensor() {
+        sensorManager?.unregisterListener(rotationListener)
+        val economyMode = getSharedPreferences("driver_core", Context.MODE_PRIVATE).getBoolean("economy_mode", false)
+        rotationSensor?.let { sensorManager?.registerListener(rotationListener, it,
+            if (economyMode) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME) }
     }
 
     private fun recordGpsAnomaly(anomaly: GpsAnomaly?) {
