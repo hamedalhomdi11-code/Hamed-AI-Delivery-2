@@ -1569,6 +1569,7 @@ private fun HamedDriverApp() {
                     experience=remoteExperience!!,
                     isStaged=false,
                     onActivate={},
+                    onHealthy={ remoteExperience?.let { RemoteExperienceClient.markHealthy(context,it.version) } },
                     onClose={ remoteExperienceActive=false },
                     onCapability={ capability -> runRemoteWorkflow(capability) }
                 )
@@ -1576,6 +1577,7 @@ private fun HamedDriverApp() {
                 RemoteExperienceHost(
                     experience=(stagedRemoteExperience ?: remoteExperience)!!,
                     isStaged=stagedRemoteExperience!=null,
+                    onHealthy={},
                     onActivate={
                         val token=bridgeToken
                         if(!token.isNullOrBlank() && stagedRemoteExperience!=null) {
