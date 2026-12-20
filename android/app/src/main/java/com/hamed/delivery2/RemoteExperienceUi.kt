@@ -128,7 +128,7 @@ private fun RemoteExperienceNode(
         ) { Text(node.text, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp) }
         "metric" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(node.text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(node.target.ifBlank { node.value.toString() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(node.valueText.ifBlank { node.value.toString() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         "progress" -> LinearProgressIndicator(progress = { node.value }, modifier = Modifier.fillMaxWidth())
         "divider" -> HorizontalDivider()
