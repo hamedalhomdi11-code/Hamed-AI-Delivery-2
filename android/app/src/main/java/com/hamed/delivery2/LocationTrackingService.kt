@@ -20,6 +20,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -124,13 +125,13 @@ class LocationTrackingService : Service() {
                 GpsBlackBox.recordRawFix(this@LocationTrackingService, location, requestStartedAtMillis)
                 if (location.time < requestStartedAtMillis) {
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "stale_before_session")
-                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "stale_before_session", System.currentTimeMillis(),
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "stale_before_session", SystemClock.elapsedRealtime(),
                         if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
                 if (location.isFromMockProvider) {
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "mock_provider")
-                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "mock_provider", System.currentTimeMillis(),
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "mock_provider", SystemClock.elapsedRealtime(),
                         if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
@@ -148,12 +149,12 @@ class LocationTrackingService : Service() {
                         else -> gpsFilter.lastRejectionReason()
                     }
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, reason)
-                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, reason, System.currentTimeMillis(),
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, reason, SystemClock.elapsedRealtime(),
                         if(location.hasAccuracy()) location.accuracy else null))
                     return
                 }
                 GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, true, "accepted_by_motion_filter")
-                recordGpsAnomaly(gpsAnomalyDetector.observe(true, "accepted", System.currentTimeMillis(), filtered.accuracy))
+                recordGpsAnomaly(gpsAnomalyDetector.observe(true, "accepted", SystemClock.elapsedRealtime(), filtered.accuracy))
                 GpsBlackBox.recordFilteredFix(this@LocationTrackingService, filtered.timeMillis, filtered.latitude,
                     filtered.longitude, filtered.accuracy, filtered.speed, filtered.bearing)
                 prefs.edit()
@@ -217,7 +218,8 @@ class LocationTrackingService : Service() {
         GpsBlackBox.recordNavigationEvent(this, "gps_anomaly", org.json.JSONObject()
             .put("code", anomaly.code).put("severity", anomaly.severity)
             .put("consecutive_rejected", anomaly.consecutiveRejected)
-            .put("event_time_ms", anomaly.eventTimeMillis)
+            .put("event_time_ms", System.currentTimeMillis())
+            .put("elapsed_realtime_ms", anomaly.eventTimeMillis)
             .put("accuracy_m", anomaly.accuracyMeters ?: org.json.JSONObject.NULL)
             .put("detail", anomaly.detail))
     }
