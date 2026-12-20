@@ -156,6 +156,12 @@ object RemoteExperienceClient {
         }
     }
 
+    fun hasRollback(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return !prefs.getString(LAST_GOOD, null).isNullOrBlank() &&
+            !prefs.getString(LAST_GOOD_SIGNATURE, null).isNullOrBlank()
+    }
+
     fun auditHistory(context: Context): JSONArray {
         val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(AUDIT_HISTORY, "[]") ?: "[]"
