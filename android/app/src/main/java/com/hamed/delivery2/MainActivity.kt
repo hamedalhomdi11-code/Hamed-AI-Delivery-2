@@ -204,6 +204,8 @@ private fun HamedDriverApp() {
     var bridgePairBusy by remember { mutableStateOf(false) }
     var bridgePairError by remember { mutableStateOf<String?>(null) }
     var bridgeConnected by remember { mutableStateOf(false) }
+    var remoteConfig by remember { mutableStateOf(bridgeToken?.let { RemoteConfigClient.cached(context,it) }) }
+    var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
@@ -612,6 +614,24 @@ private fun HamedDriverApp() {
             else -> HamedBridgeClient.acknowledge(commandId,false,"Unsupported command")
         }
     })
+    LaunchedEffect(bridgeToken) {
+        val token=bridgeToken
+        if(token.isNullOrBlank()) {
+            remoteConfig=null
+            remoteConfigVerified=false
+            return@LaunchedEffect
+        }
+        remoteConfig=withContext(Dispatchers.IO) { RemoteConfigClient.cached(context,token) }
+        remoteConfigVerified=remoteConfig!=null
+        while(true) {
+            val fresh=withContext(Dispatchers.IO) { RemoteConfigClient.fetch(context,token) }
+            if(fresh!=null) {
+                remoteConfig=fresh
+                remoteConfigVerified=true
+            }
+            kotlinx.coroutines.delay(15*60*1000L)
+        }
+    }
     DisposableEffect(bridgeToken) {
         val token=bridgeToken
         if(!token.isNullOrBlank()) HamedBridgeClient.connect(context,token) { latestBridgeHandler(it) }
@@ -971,6 +991,14 @@ private fun HamedDriverApp() {
                             if(diagnosticsPaused) (if(arabic) "التسجيل متوقف مؤقتاً" else "Recording paused")
                             else (if(arabic) "التسجيل يعمل · ${diagnosticEvents.size} حدث مقروء" else "Recording active · ${diagnosticEvents.size} events read"),
                             color=if(diagnosticsPaused) Color(0xFFFFC36B) else Lime,fontSize=12.sp
+                        )
+                        Text(
+                            if(remoteConfigVerified) {
+                                if(arabic) "إعدادات Render الموقعة: إصدار ${remoteConfig?.optInt("config_version",0) ?: 0}" else "Signed Render config: version ${remoteConfig?.optInt("config_version",0) ?: 0}"
+                            } else {
+                                if(arabic) "إعدادات Render غير متاحة؛ يعمل التطبيق بآخر إعداد محلي آمن" else "Render config unavailable; using safe local defaults"
+                            },
+                            color=if(remoteConfigVerified) Cyan else Soft,fontSize=10.sp
                         )
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                             Button(onClick={
