@@ -55,3 +55,16 @@ class RemoteConfigClientTest {
         assertNull(RemoteConfigClient.verifyHmacPayload("not-base64","00",token))
     }
 }
+
+    @Test fun validatesBoundedRemoteWorkflowSequences() {
+        val rows=listOf(mapOf("id" to "map_review","action" to "fit_route","label_ar" to "راجع المسار","label_en" to "Review route","steps" to "fit_route,zoom_in,recenter_map"))
+        val workflow=RemoteWorkflowPolicy.validate(rows).single()
+        assertEquals(listOf("fit_route","zoom_in","recenter_map"),workflow.steps)
+    }
+
+    @Test fun rejectsUnsafeOrOversizedRemoteWorkflowSequences() {
+        val unsafe=listOf(mapOf("id" to "unsafe","action" to "rollback_remote_experience","label_ar" to "استعادة","label_en" to "Rollback","steps" to "rollback_remote_experience,show_dashboard"))
+        val oversized=listOf(mapOf("id" to "long","action" to "fit_route","label_ar" to "مسار","label_en" to "Route","steps" to "fit_route,zoom_in,zoom_out,recenter_map,show_dashboard,diagnostic_self_check"))
+        assertTrue(RemoteWorkflowPolicy.validate(unsafe).isEmpty())
+        assertTrue(RemoteWorkflowPolicy.validate(oversized).isEmpty())
+    }
