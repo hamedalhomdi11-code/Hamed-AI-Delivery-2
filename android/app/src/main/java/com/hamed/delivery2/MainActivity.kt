@@ -1457,7 +1457,14 @@ private fun HamedDriverApp() {
                             remoteWorkflows.chunked(2).forEach { group ->
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                                     group.forEach { workflow ->
-                                        OutlinedButton(onClick={runRemoteWorkflow(workflow.action)},modifier=Modifier.weight(1f)) {
+                                        OutlinedButton(onClick={
+                                            scope.launch {
+                                                workflow.steps.forEachIndexed { index, action ->
+                                                    runRemoteWorkflow(action)
+                                                    if(index<workflow.steps.lastIndex) kotlinx.coroutines.delay(450L)
+                                                }
+                                            }
+                                        },modifier=Modifier.weight(1f)) {
                                             Text(if(arabic) workflow.labelAr else workflow.labelEn,fontSize=10.sp)
                                         }
                                     }
