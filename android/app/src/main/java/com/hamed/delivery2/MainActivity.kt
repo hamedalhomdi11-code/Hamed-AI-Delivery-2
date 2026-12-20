@@ -948,6 +948,20 @@ private fun HamedDriverApp() {
                                     recalculate(force=true)
                                     true
                                 }
+                                "hotspots.select" -> {
+                                    val selected=clusters.firstOrNull { it.id==args.optString("cluster_id") }
+                                        ?: error("Hotspot was not found in the current discovery window")
+                                    target=selected
+                                    map?.let { updateDestinationSource(it,selected) }
+                                    true
+                                }
+                                "navigation.preview_route", "navigation.start_route" -> {
+                                    val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                        ?: error("Destination was not found in the current discovery window")
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=step.capability=="navigation.start_route")
+                                    true
+                                }
                                 "dashboard.open" -> { showPlaces=true; true }
                                 "wait_timer.start" -> {
                                     if(!workActive || !autoMode || orderActive || externalNavigationActive || target==null)
