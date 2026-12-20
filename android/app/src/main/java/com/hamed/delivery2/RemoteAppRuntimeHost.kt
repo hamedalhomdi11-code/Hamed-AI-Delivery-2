@@ -49,6 +49,7 @@ fun RemoteAppRuntimeHost(
     mapContent: @Composable (JSONObject) -> Unit,
     hotspotContent: @Composable () -> Unit,
     onClose: () -> Unit,
+    arabic: Boolean = true,
     isStaged: Boolean = false,
     canRollback: Boolean = false,
     onActivate: () -> Unit = {},
@@ -77,16 +78,17 @@ fun RemoteAppRuntimeHost(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(screen?.text ?: currentScreen, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (isStaged) Button(onClick = onActivate) { Text("تفعيل") }
-                if (!isStaged && canRollback) OutlinedButton(onClick = onRollback) { Text("استرجاع") }
-                OutlinedButton(onClick = onClose) { Text("إغلاق") }
+                Text((if (arabic) screen?.text else screen?.textEn) ?: screen?.text ?: currentScreen, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (isStaged) Button(onClick = onActivate) { Text(if (arabic) "تفعيل" else "Activate") }
+                if (!isStaged && canRollback) OutlinedButton(onClick = onRollback) { Text(if (arabic) "استرجاع" else "Rollback") }
+                OutlinedButton(onClick = onClose) { Text(if (arabic) "إغلاق" else "Close") }
             }
             screen?.children?.forEach { node ->
                 RemoteRuntimeNode(
                     node = node,
                     mapContent = mapContent,
                     hotspotContent = hotspotContent,
+                    arabic = arabic,
                     onWorkflow = { workflowId ->
                         RemoteAppRuntime.executeWorkflow(packageData, workflowId) { capability, arguments ->
                             if (capability == "ui.navigate") {
@@ -109,9 +111,11 @@ private fun RemoteRuntimeNode(
     node: RemoteAppRuntime.UiNode,
     mapContent: @Composable (JSONObject) -> Unit,
     hotspotContent: @Composable () -> Unit,
+    arabic: Boolean,
     onWorkflow: (String) -> Unit
 ) {
     val props = node.properties
+    val displayText = (if (arabic) node.text else node.textEn) ?: node.text.orEmpty()
     val gap = props.optInt("gap", 8).coerceIn(0, 48).dp
     val padding = props.optInt("padding", 12).coerceIn(0, 48).dp
     when (node.type) {
@@ -120,7 +124,7 @@ private fun RemoteRuntimeNode(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+            node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, arabic, onWorkflow) }
         }
         RemoteAppRuntime.NodeType.ROW -> Row(
             modifier = Modifier.fillMaxWidth(),
@@ -129,7 +133,7 @@ private fun RemoteRuntimeNode(
             node.children.forEach { child ->
                 val weight = child.properties.optDouble("weight", 1.0).coerceIn(0.1, 10.0).toFloat()
                 Box(modifier = Modifier.weight(weight)) {
-                    RemoteRuntimeNode(child, mapContent, hotspotContent, onWorkflow)
+                    RemoteRuntimeNode(child, mapContent, hotspotContent, arabic, onWorkflow)
                 }
             }
         }
@@ -142,11 +146,11 @@ private fun RemoteRuntimeNode(
                 modifier = Modifier.fillMaxWidth().padding(padding),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-                node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+                node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, arabic, onWorkflow) }
             }
         }
         RemoteAppRuntime.NodeType.TEXT -> Text(
-            text = node.text.orEmpty(),
+            text = displayText,
             modifier = Modifier.fillMaxWidth(),
             fontSize = props.optDouble("text_size", 16.0).coerceIn(8.0, 48.0).sp,
             color = remoteRuntimeColor(props.optString("text_color"), MaterialTheme.colorScheme.onSurface)
@@ -174,9 +178,9 @@ private fun RemoteRuntimeNode(
                 "muted" -> MaterialTheme.colorScheme.surfaceVariant
                 else -> MaterialTheme.colorScheme.primaryContainer
             }
-        ) { Text(node.text.orEmpty(), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp) }
+        ) { Text(displayText, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp) }
         RemoteAppRuntime.NodeType.METRIC -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(node.text.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(displayText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(props.optString("value", "—"), fontSize = 22.sp, color = remoteRuntimeColor(props.optString("text_color"), MaterialTheme.colorScheme.onSurface))
         }
         RemoteAppRuntime.NodeType.PROGRESS -> LinearProgressIndicator(
