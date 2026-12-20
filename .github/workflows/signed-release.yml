@@ -86,6 +86,8 @@ jobs:
           test -s android/app/src/test/java/com/hamed/delivery2/RemoteAppRuntimeTest.kt
           grep -q '"execute_remote_workflow" ->' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
           grep -q 'RemoteAppRuntimeClient.fetch(context,token)' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'RemoteAppRuntime.NodeType.METRIC' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'mapProperties -> RemoteRuntimeMapSlot' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
           grep -q 'fun parseWorkflowSteps' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
       - name: Run unit tests and build signed release APKs
         working-directory: android
