@@ -1071,11 +1071,14 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
                 } else scope.launch {
                     val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
                     if(restored!=null) {
                         remoteExperience=restored
+                        remoteRuntimeExperience=restoredRuntime
                         remoteExperienceActive=restored.replaceHome
                         HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
-                            .put("status","rolled_back").put("package_version",restored.version))
+                            .put("status","rolled_back").put("package_version",restored.version)
+                            .put("runtime_package_version",restoredRuntime?.version ?: 0))
                     } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_previous_version"))
                 }
             }
