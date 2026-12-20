@@ -404,6 +404,18 @@ private fun HamedDriverApp() {
             }
             "show_dashboard" -> showPlaces=true
             "diagnostic_self_check" -> runSafeDiagnosticSelfCheck()
+            "rollback_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) status=if(arabic) "تعذر استعادة الواجهة: التطبيق غير مقترن" else "Cannot roll back: device is not paired"
+                else scope.launch {
+                    val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    if(restored!=null) {
+                        remoteExperience=restored
+                        remoteExperienceActive=restored.replaceHome
+                        status=if(arabic) "تمت استعادة الواجهة السابقة" else "Previous remote experience restored"
+                    } else status=if(arabic) "لا توجد نسخة سابقة للاستعادة" else "No previous experience is available"
+                }
+            }
             "get_device_location" -> {
                 val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
                 if(fineGranted) {
@@ -815,6 +827,20 @@ private fun HamedDriverApp() {
                                 .put("permission_state","precise_granted").put("source","android_location_fix"))
                         }
                     }
+                }
+            }
+            "rollback_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    if(restored!=null) {
+                        remoteExperience=restored
+                        remoteExperienceActive=restored.replaceHome
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","rolled_back").put("package_version",restored.version))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_previous_version"))
                 }
             }
             "get_device_time" -> {
