@@ -588,7 +588,8 @@ private fun HamedDriverApp() {
                     }
                 }
             } catch(e:Exception) {
-                GpsBlackBox.recordNavigationEvent(context, "route_calculation_failed", JSONObject()
+                GpsBlackBox.recordNavigationEvent(context, "route_anomaly", JSONObject()
+                    .put("code","route_calculation_failed")
                     .put("destination_id", destination.id).put("message", (e.message ?: "route_error").take(160))
                     .put("request_token", requestToken))
                 if(requestToken==routeRequestToken) error=e.message ?: "تعذر حساب المسار"
@@ -1106,7 +1107,7 @@ private fun HamedDriverApp() {
                                 Text(if(arabic) "تصفير التعلم" else "Reset learning")
                             }
                         }
-                        val latestAnomaly=diagnosticEvents.lastOrNull { it.optString("type")=="gps_anomaly" }
+                        val latestAnomaly=diagnosticEvents.lastOrNull { it.optString("type")=="gps_anomaly" || it.optString("type")=="route_anomaly" }
                         val latestAdvice=latestAnomaly?.optJSONObject("details")?.optString("code")?.let { GpsDiagnosticAdvisor.advice(it) }
                         if(latestAdvice!=null) Surface(color=Night.copy(alpha=.65f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) {
                             Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
