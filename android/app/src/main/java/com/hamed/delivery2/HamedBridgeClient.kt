@@ -53,7 +53,7 @@ object HamedBridgeClient {
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching { JSONObject(text) }.getOrNull()?.let { msg ->
-                    if (msg.optString("type") == "command") listener?.invoke(msg)
+                    if (msg.optString("type") == "command") main.post { listener?.invoke(msg) }
                 }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
