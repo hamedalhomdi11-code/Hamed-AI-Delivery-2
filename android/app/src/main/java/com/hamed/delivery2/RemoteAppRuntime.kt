@@ -17,7 +17,7 @@ object RemoteAppRuntime {
     private const val MAX_WORKFLOW_STEPS = 40
     private const val MAX_TEXT = 2_000
 
-    enum class NodeType { SCREEN, COLUMN, ROW, TEXT, BUTTON, MAP, CLUSTER_LIST, SPACER, CARD }
+    enum class NodeType { SCREEN, COLUMN, ROW, TEXT, BUTTON, MAP, CLUSTER_LIST, SPACER, CARD, BADGE, METRIC, PROGRESS, DIVIDER }
 
     data class UiNode(
         val type: NodeType,
@@ -147,7 +147,7 @@ object RemoteAppRuntime {
         val properties = json.optJSONObject("properties") ?: JSONObject()
         val allowedProperties = setOf(
             "weight", "height", "width", "padding", "gap", "background",
-            "text_size", "text_color", "corner_radius", "map_height", "map_zoom"
+            "text_size", "text_color", "corner_radius", "map_height", "map_zoom", "value", "tone"
         )
         val propertyKeys = properties.keys().asSequence().toSet()
         require(propertyKeys.all { it in allowedProperties }) { "$path has unsupported style property" }
