@@ -620,3 +620,12 @@ Phase-2 source changes and the cited Android CI run are confirmed. The screensho
 - Added the Gradle release signing configuration. The release workflow intentionally fails closed if any of these four repository Actions secrets are absent: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Secret values must never be committed to source control.
 - The Android CI run for the merged source and the new release configuration is still being verified. The manual signed-release workflow has not yet been run; no signed release APK has been produced.
 - A persistent app-signing key is an app identity asset: it must be retained securely for all future updates. Do not generate a disposable key per build or substitute the debug key. If no existing release keystore is available, obtain the user's explicit choice to create a new long-lived signing identity and securely preserve it before release signing.
+
+
+### Release signing credential gate — verified failure
+
+- One-time signed-release workflow run `50660882860` executed from `release/verify-signed-apk` and validated the workflow/job setup.
+- It stopped at the intentional fail-closed credential check before keystore restore, build, or artifact upload. GitHub Actions exposed empty values for the four required secret environment variables; the first missing key reported was `ANDROID_KEYSTORE_BASE64`.
+- No signing key or signed APK exists in the repository workflow environment yet. This is not a Gradle/build failure.
+- Next required input: use the user's existing release keystore (preferred) or obtain explicit authorization to create a new permanent app-signing key. Then place the keystore Base64 and its passwords/alias in repository Actions secrets and rerun the signed-release workflow.
+- Never paste the keystore or its passwords into source files, commit history, or public issue/PR comments.
