@@ -1009,6 +1009,8 @@ private fun HamedDriverApp() {
                     .put("remote_runtime_schema",RemoteAppRuntime.SCHEMA_VERSION)
                     .put("remote_workflow_execution",true)
                     .put("remote_runtime_host",true)
+                    .put("remote_ranking_enabled",remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")!=null)
+                    .put("remote_ranking_rules_version",remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")?.optInt("rules_version",0) ?: 0)
                     .put("remote_capabilities",RemoteAppRuntime.capabilityRegistry())
                     .put("remote_native_code_install","unsupported_by_design")
                     .put("package_activation_requires_preview",true))
