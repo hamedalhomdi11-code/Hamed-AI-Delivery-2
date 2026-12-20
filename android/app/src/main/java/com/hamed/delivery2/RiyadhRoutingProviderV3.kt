@@ -31,7 +31,7 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
         destination: GeoPointV3,
         english: Boolean
     ): NavigationRouteBundleV3 = withContext(Dispatchers.IO) {
-        val heading = origin.bearingDeg?.takeIf { origin.speedMps > 1.5 && origin.accuracyM <= 40.0 }
+        val heading = origin.bearingDeg?.takeIf { origin.speedMps >= 3.0 && origin.accuracyM <= 25.0 }
         val bearingQuery = heading?.let { "&bearings=${it.toInt().coerceIn(0,359)},45;" } ?: ""
         val url = "https://router.project-osrm.org/route/v1/driving/" +
             "${origin.point.lon},${origin.point.lat};${destination.lon},${destination.lat}" +
