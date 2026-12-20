@@ -40,6 +40,12 @@ object GpsDiagnosticAdvisor {
             0.99,
             true
         )
+        "route_calculation_failed" -> DiagnosticAdvice(
+            "Route service did not return a route",
+            "Keep the current route and check connectivity before retrying; do not replace it with a straight-line path.",
+            0.88,
+            true
+        )
         else -> null
     }
 }
