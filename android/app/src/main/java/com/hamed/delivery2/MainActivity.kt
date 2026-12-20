@@ -891,6 +891,85 @@ private fun HamedDriverApp() {
                     }
                 }
             }
+            "execute_remote_workflow" -> {
+                val stepsJson=payload.optJSONArray("steps")
+                val parsed=if(stepsJson!=null) RemoteAppRuntime.parseWorkflowSteps(stepsJson) else
+                    Result.failure(IllegalArgumentException("steps array is required"))
+                if(parsed.isFailure) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","invalid_workflow")
+                        .put("reason",parsed.exceptionOrNull()?.message ?: "Workflow validation failed"))
+                } else {
+                    val steps=parsed.getOrThrow()
+                    var completed=0
+                    var failedStep:Int?=null
+                    var failedCapability:String?=null
+                    steps.forEachIndexed { index, step ->
+                        val args=step.arguments
+                        val ok=runCatching {
+                            when(step.capability) {
+                                "map.zoom_in", "map.zoom_out" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val currentZoom=activeMap.cameraPosition.zoom
+                                    val targetZoom=(currentZoom + if(step.capability=="map.zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                                    if(targetZoom==currentZoom) error("Map zoom limit reached")
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                                    true
+                                }
+                                "map.set_zoom" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val zoom=args.getDouble("zoom")
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(zoom))
+                                    true
+                                }
+                                "map.recenter" -> {
+                                    val fix=DriverLocation.current ?: error("Current location unavailable")
+                                    followMe=true
+                                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    true
+                                }
+                                "map.fit_route" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val activeRoute=route ?: error("No active route")
+                                    val extent=RouteOverviewBoundsCalculator.calculate(activeRoute.coordinates,DriverLocation.current?.let { it.latitude to it.longitude })
+                                        ?: error("Route bounds unavailable")
+                                    val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                                        .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                                    true
+                                }
+                                "hotspots.refresh" -> {
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    recalculate(force=true)
+                                    true
+                                }
+                                "dashboard.open" -> { showPlaces=true; true }
+                                "wait_timer.start" -> {
+                                    if(!workActive || !autoMode || orderActive || externalNavigationActive || target==null)
+                                        error("Work mode and an active hotspot are required")
+                                    if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
+                                    true
+                                }
+                                "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                                else -> error("Capability is not available in this host version: ${step.capability}")
+                            }
+                        }.getOrDefault(false)
+                        if(!ok) {
+                            failedStep=index
+                            failedCapability=step.capability
+                            return@forEachIndexed
+                        }
+                        completed++
+                    }
+                    val success=failedStep==null
+                    HamedBridgeClient.acknowledgeResult(commandId,success,JSONObject()
+                        .put("status",if(success) "completed" else "failed")
+                        .put("completed_steps",completed)
+                        .put("total_steps",steps.size)
+                        .put("failed_step",failedStep ?: JSONObject.NULL)
+                        .put("failed_capability",failedCapability ?: JSONObject.NULL))
+                }
+            }
             "get_remote_evolution_status" -> {
                 val active=remoteExperience
                 val staged=stagedRemoteExperience
