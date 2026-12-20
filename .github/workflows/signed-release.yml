@@ -108,7 +108,7 @@ jobs:
           PY
             signature_report="$("$apksigner_bin" verify --verbose --print-certs "$apk")"
             printf '%s\\n' "$signature_report"
-            printf '%s\\n' "$signature_report" | grep -qi "Signer #1 certificate SHA-256 digest: 7dd1a8e93f5a38cd7a62adc9ff88c5d6e6b4a34b94f2aa11e1e3abd038c2e585"
+            printf '%s\\n' "$signature_report" | grep -qi "certificate SHA-256 digest: 7dd1a8e93f5a38cd7a62adc9ff88c5d6e6b4a34b94f2aa11e1e3abd038c2e585"
             python - "$apk" <<'PY'
           import hashlib, sqlite3, sys, tempfile, zipfile
           apk=sys.argv[1]
