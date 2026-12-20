@@ -2355,3 +2355,32 @@ private fun updateRouteSources(
     }
     map.style?.getSourceAs<GeoJsonSource>("hamed-maneuvers")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",maneuverFeatures).toString())
 }
+
+
+@Composable
+private fun RemoteRuntimeMapSlot(
+    location: Location?,
+    clusters: List<RestaurantCluster>,
+    route: RoutePlan?,
+    dark: Boolean
+) {
+    val context=LocalContext.current
+    val mapView=remember { MapView(context).apply { onCreate(Bundle()) } }
+    AndroidView(factory={ mapView },modifier=Modifier.fillMaxSize(),update={})
+    DisposableMapLifecycle(mapView)
+    LaunchedEffect(mapView,dark,location?.latitude,location?.longitude,clusters,route) {
+        mapView.getMapAsync { remoteMap ->
+            remoteMap.setStyle(
+                Style.Builder().fromUri(if(dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty")
+            ) { style ->
+                addMapLayers(style)
+                updateClusterSource(remoteMap,clusters,location,4500.0)
+                updateUserSource(remoteMap,location,location?.bearing ?: 0f)
+                updateDestinationSource(remoteMap,null)
+                if(route!=null) updateRouteSources(remoteMap,route,0.0,includeProgress=false)
+                val center=location?.let { LatLng(it.latitude,it.longitude) } ?: LatLng(24.7136,46.6753)
+                remoteMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(center,if(location!=null) 13.8 else 11.5))
+            }
+        }
+    }
+}
