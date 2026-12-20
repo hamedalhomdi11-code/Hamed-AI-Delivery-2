@@ -17,6 +17,7 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -709,6 +710,65 @@ private fun HamedDriverApp() {
         GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
             .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
+            "get_device_location" -> {
+                val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                val coarseGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                if(!fineGranted) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","permission_required")
+                        .put("permission_state",if(coarseGranted) "approximate_only" else "location_denied")
+                        .put("required_permission","ACCESS_FINE_LOCATION"))
+                } else {
+                    if(!DriverLocation.tracking) DriverLocation.start(context)
+                    scope.launch {
+                        val startedAt=System.currentTimeMillis()
+                        var fix=DriverLocation.current
+                        while((fix==null || System.currentTimeMillis()-fix.time>15_000L) && System.currentTimeMillis()-startedAt<8_000L) {
+                            kotlinx.coroutines.delay(250L)
+                            fix=DriverLocation.current
+                        }
+                        val age=fix?.let { (System.currentTimeMillis()-it.time).coerceAtLeast(0L) }
+                        if(fix==null || age==null || age>15_000L) {
+                            HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                                .put("status","stale_data").put("reason","No fresh precise GPS fix within 8 seconds")
+                                .put("permission_state","precise_granted").put("tracking",DriverLocation.tracking))
+                        } else {
+                            HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                                .put("status","success").put("latitude",fix.latitude).put("longitude",fix.longitude)
+                                .put("accuracy_m",fix.accuracy.toDouble()).put("timestamp",java.time.Instant.ofEpochMilli(fix.time).toString())
+                                .put("freshness_ms",age).put("provider",fix.provider ?: "unknown")
+                                .put("permission_state","precise_granted").put("source","android_location_fix"))
+                        }
+                    }
+                }
+            }
+            "get_device_time" -> {
+                val now=java.time.OffsetDateTime.now()
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success").put("device_local_timestamp",now.toString())
+                    .put("time_zone",java.time.ZoneId.systemDefault().id)
+                    .put("source","android_device_clock").put("clock_sync_status","unknown"))
+            }
+            "get_device_diagnostics" -> {
+                val connectivity=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                val network=when {
+                    caps==null -> "offline"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+                val battery=context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                val batteryPct=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                val appInfo=context.packageManager.getPackageInfo(context.packageName,0)
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success").put("app_version_name",appInfo.versionName ?: "unknown")
+                    .put("app_version_code",appInfo.longVersionCode).put("network",network)
+                    .put("battery_percent",batteryPct).put("gps_tracking",DriverLocation.tracking)
+                    .put("bridge_connected",HamedBridgeClient.connected)
+                    .put("timestamp",java.time.OffsetDateTime.now().toString()))
+            }
             "draw_route", "route_preview" -> {
                 val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
                 val lon=payload.optDouble("longitude",payload.optDouble("lon",Double.NaN))
