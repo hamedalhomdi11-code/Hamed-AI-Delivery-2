@@ -5,7 +5,6 @@ import android.location.Location
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
@@ -183,18 +182,18 @@ object GpsBlackBox {
         }
     }
 
-    private fun encrypt(plainText: String, key: SecretKey): String {
+    internal fun encrypt(plainText: String, key: SecretKey): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
         val payload = ByteArray(cipher.iv.size + encrypted.size)
         System.arraycopy(cipher.iv, 0, payload, 0, cipher.iv.size)
         System.arraycopy(encrypted, 0, payload, cipher.iv.size, encrypted.size)
-        return Base64.encodeToString(payload, Base64.NO_WRAP)
+        return Base64.getEncoder().withoutPadding().encodeToString(payload)
     }
 
-    private fun decrypt(encoded: String, key: SecretKey): String {
-        val payload = Base64.decode(encoded, Base64.DEFAULT)
+    internal fun decrypt(encoded: String, key: SecretKey): String {
+        val payload = Base64.getDecoder().decode(encoded)
         require(payload.size > IV_BYTES + 16) { "Invalid encrypted event" }
         val iv = payload.copyOfRange(0, IV_BYTES)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
