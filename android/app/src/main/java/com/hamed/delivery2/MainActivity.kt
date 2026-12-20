@@ -227,6 +227,8 @@ private fun HamedDriverApp() {
     var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
     var remoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.cached(context,it) }) }
     var stagedRemoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.staged(context,it) }) }
+    var remoteRuntimeExperience by remember { mutableStateOf(bridgeToken?.let { RemoteAppRuntimeClient.cached(context,it) }) }
+    var stagedRemoteRuntimeExperience by remember { mutableStateOf(bridgeToken?.let { RemoteAppRuntimeClient.staged(context,it) }) }
     var remoteExperienceActive by remember { mutableStateOf(remoteExperience?.replaceHome == true) }
     var showRemoteExperiencePreview by remember { mutableStateOf(false) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
@@ -420,8 +422,10 @@ private fun HamedDriverApp() {
                 if(token.isNullOrBlank()) status=if(arabic) "تعذر استعادة الواجهة: التطبيق غير مقترن" else "Cannot roll back: device is not paired"
                 else scope.launch {
                     val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
                     if(restored!=null) {
                         remoteExperience=restored
+                        remoteRuntimeExperience=restoredRuntime
                         remoteExperienceActive=restored.replaceHome
                         status=if(arabic) "تمت استعادة الواجهة السابقة" else "Previous remote experience restored"
                     } else status=if(arabic) "لا توجد نسخة سابقة للاستعادة" else "No previous experience is available"
@@ -627,7 +631,9 @@ private fun HamedDriverApp() {
             ClusterEngine.distance(lastClusterRefreshLat,lastClusterRefreshLon,loc.latitude,loc.longitude) else Double.MAX_VALUE
         if(!force && lastClusterRefreshAt>0L && moved<100.0 && now-lastClusterRefreshAt<30_000L) return
         lastClusterRefreshAt=now;lastClusterRefreshLat=loc.latitude;lastClusterRefreshLon=loc.longitude
-        clusters=DriverDatabase.restaurantClusters(loc.latitude,loc.longitude,excluded+additionalExcluded)
+        val nearbyClusters=DriverDatabase.restaurantClusters(loc.latitude,loc.longitude,excluded+additionalExcluded)
+        val remoteRankingRules=remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")
+        clusters=RemoteClusterRanking.rank(nearbyClusters,loc.latitude,loc.longitude,remoteRankingRules)
         if(workActive && !orderActive && autoMode) {
             val best=clusters.firstOrNull()
             val old=target
@@ -819,6 +825,46 @@ private fun HamedDriverApp() {
         GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
             .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
+            "set_language" -> {
+                val language=payload.optString("language")
+                if(language !in setOf("ar","en")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","language"))
+                } else {
+                    arabic=language=="ar"
+                    prefs.edit().putBoolean("arabic",arabic).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("language",language))
+                }
+            }
+            "set_theme" -> {
+                val mode=payload.optString("mode")
+                if(mode !in setOf("dark","light","auto")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","mode"))
+                } else {
+                    themeMode=mode
+                    prefs.edit().putString("theme_mode",mode).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("theme_mode",mode))
+                }
+            }
+            "set_voice" -> {
+                if(!payload.has("enabled") || payload.isNull("enabled")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","enabled"))
+                } else {
+                    voiceEnabled=payload.optBoolean("enabled")
+                    prefs.edit().putBoolean("voice_enabled",voiceEnabled).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("voice_enabled",voiceEnabled))
+                }
+            }
+            "set_follow_mode" -> {
+                val enabled=payload.optBoolean("enabled",false)
+                val fix=DriverLocation.current
+                if(enabled && fix==null) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","location_unavailable"))
+                } else {
+                    followMe=enabled
+                    if(enabled && fix!=null) map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),16.0))
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("follow_mode",enabled))
+                }
+            }
             "get_device_location" -> {
                 val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
                 val coarseGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
@@ -851,17 +897,223 @@ private fun HamedDriverApp() {
                     }
                 }
             }
+            "execute_remote_workflow" -> {
+                val stepsJson=payload.optJSONArray("steps")
+                val parsed=if(stepsJson!=null) RemoteAppRuntime.parseWorkflowSteps(stepsJson) else
+                    Result.failure(IllegalArgumentException("steps array is required"))
+                if(parsed.isFailure) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","invalid_workflow")
+                        .put("reason",parsed.exceptionOrNull()?.message ?: "Workflow validation failed"))
+                } else {
+                    val steps=parsed.getOrThrow()
+                    var completed=0
+                    var failedStep:Int?=null
+                    var failedCapability:String?=null
+                    for ((index,step) in steps.withIndex()) {
+                        val args=step.arguments
+                        val ok=runCatching {
+                            when(step.capability) {
+                                "map.zoom_in", "map.zoom_out" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val currentZoom=activeMap.cameraPosition.zoom
+                                    val targetZoom=(currentZoom + if(step.capability=="map.zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                                    if(targetZoom==currentZoom) error("Map zoom limit reached")
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                                    true
+                                }
+                                "map.set_zoom" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val zoom=args.getDouble("zoom")
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(zoom))
+                                    true
+                                }
+                                "map.recenter" -> {
+                                    val fix=DriverLocation.current ?: error("Current location unavailable")
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    followMe=true
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    true
+                                }
+                                "map.fit_route" -> {
+                                    val activeMap=map ?: error("Map is unavailable")
+                                    val activeRoute=route ?: error("No active route")
+                                    val extent=RouteOverviewBoundsCalculator.calculate(activeRoute.coordinates,DriverLocation.current?.let { it.latitude to it.longitude })
+                                        ?: error("Route bounds unavailable")
+                                    val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                                        .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                                    true
+                                }
+                                "hotspots.refresh" -> {
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    recalculate(force=true)
+                                    true
+                                }
+                                "hotspots.select" -> {
+                                    val selected=clusters.firstOrNull { it.id==args.optString("cluster_id") }
+                                        ?: error("Hotspot was not found in the current discovery window")
+                                    target=selected
+                                    map?.let { updateDestinationSource(it,selected) }
+                                    true
+                                }
+                                "navigation.preview_route", "navigation.start_route" -> {
+                                    val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                        ?: error("Destination was not found in the current discovery window")
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=step.capability=="navigation.start_route")
+                                    true
+                                }
+                                "navigation.preview_selected", "navigation.start_selected" -> {
+                                    val selected=target ?: error("No hotspot is selected")
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=step.capability=="navigation.start_selected")
+                                    true
+                                }
+                                "dashboard.open" -> { showPlaces=true; true }
+                                "wait_timer.start" -> {
+                                    if(!workActive || !autoMode || orderActive || externalNavigationActive || target==null)
+                                        error("Work mode and an active hotspot are required")
+                                    if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
+                                    true
+                                }
+                                "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                                else -> error("Capability is not available in this host version: ${step.capability}")
+                            }
+                        }.getOrDefault(false)
+                        if(!ok) {
+                            failedStep=index
+                            failedCapability=step.capability
+                            break
+                        }
+                        completed++
+                    }
+                    val success=failedStep==null
+                    HamedBridgeClient.acknowledgeResult(commandId,success,JSONObject()
+                        .put("status",if(success) "completed" else "failed")
+                        .put("completed_steps",completed)
+                        .put("total_steps",steps.size)
+                        .put("failed_step",failedStep ?: JSONObject.NULL)
+                        .put("failed_capability",failedCapability ?: JSONObject.NULL))
+                }
+            }
+            "get_remote_evolution_status" -> {
+                val active=remoteExperience
+                val staged=stagedRemoteExperience
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success")
+                    .put("bridge_connected",HamedBridgeClient.connected)
+                    .put("remote_config_verified",remoteConfigVerified)
+                    .put("active_package_version",active?.version ?: 0)
+                    .put("staged_package_version",staged?.version ?: 0)
+                    .put("runtime_active_package_version",remoteRuntimeExperience?.version ?: 0)
+                    .put("runtime_staged_package_version",stagedRemoteRuntimeExperience?.version ?: 0)
+                    .put("experience_active",remoteExperienceActive)
+                    .put("rollback_available",RemoteExperienceClient.hasRollback(context))
+                    .put("runtime_rollback_available",RemoteAppRuntimeClient.hasRollback(context))
+                    .put("declarative_ui_runtime",true)
+                    .put("remote_runtime_schema",RemoteAppRuntime.SCHEMA_VERSION)
+                    .put("remote_workflow_execution",true)
+                    .put("remote_runtime_host",true)
+                    .put("remote_ranking_enabled",remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")!=null)
+                    .put("remote_ranking_rules_version",remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")?.optInt("rules_version",0) ?: 0)
+                    .put("remote_capabilities",RemoteAppRuntime.capabilityRegistry())
+                    .put("remote_native_code_install","unsupported_by_design")
+                    .put("package_activation_requires_preview",true))
+            }
+            "refresh_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    val runtimeFetched=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
+                    stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    HamedBridgeClient.acknowledgeResult(commandId,fetched!=null || runtimeFetched!=null,JSONObject()
+                        .put("status",if(fetched!=null || runtimeFetched!=null) "staged" else "no_new_package")
+                        .put("staged_version",stagedRemoteExperience?.version ?: 0)
+                        .put("runtime_staged_version",stagedRemoteRuntimeExperience?.version ?: 0)
+                        .put("active_version",remoteExperience?.version ?: 0)
+                        .put("runtime_active_version",remoteRuntimeExperience?.version ?: 0))
+                }
+            }
+            "preview_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    val runtimeFetched=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
+                    stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    val candidate=stagedRemoteExperience ?: remoteExperience
+                    if(candidate!=null && stagedRemoteRuntimeExperience!=null) {
+                        showRemoteExperiencePreview=true
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","preview_opened").put("package_version",candidate.version)
+                            .put("runtime_package_version",stagedRemoteRuntimeExperience?.version ?: 0)
+                            .put("is_staged",stagedRemoteExperience!=null))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","no_compatible_runtime_package")
+                        .put("ui_package_available",candidate!=null)
+                        .put("runtime_package_available",stagedRemoteRuntimeExperience!=null))
+                }
+            }
+            "activate_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    var candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    var runtimeCandidate=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    if(candidate==null || runtimeCandidate==null) {
+                        withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                        withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
+                        candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                        runtimeCandidate=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    }
+                    val activatedRuntime=if(runtimeCandidate!=null) withContext(Dispatchers.IO) {
+                        RemoteAppRuntimeClient.activateStaged(context,token)
+                    } else null
+                    val activated=if(candidate!=null) withContext(Dispatchers.IO) {
+                        RemoteExperienceClient.activateStaged(context,token)
+                    } else null
+                    if(activated!=null && activatedRuntime!=null) {
+                        remoteExperience=activated
+                        remoteRuntimeExperience=activatedRuntime
+                        stagedRemoteExperience=null
+                        stagedRemoteRuntimeExperience=null
+                        remoteExperienceActive=activated.replaceHome
+                        showRemoteExperiencePreview=false
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","activated").put("package_version",activated.version)
+                            .put("runtime_package_version",activatedRuntime.version)
+                            .put("replaces_home",activated.replaceHome)
+                            .put("rollback_available",RemoteExperienceClient.hasRollback(context))
+                            .put("runtime_rollback_available",RemoteAppRuntimeClient.hasRollback(context)))
+                    } else {
+                        if(activated!=null) withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                        if(activatedRuntime!=null) withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","activation_failed_or_runtime_package_missing"))
+                    }
+                }
+            }
             "rollback_remote_experience" -> {
                 val token=bridgeToken
                 if(token.isNullOrBlank()) {
                     HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
                 } else scope.launch {
                     val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
                     if(restored!=null) {
                         remoteExperience=restored
+                        remoteRuntimeExperience=restoredRuntime
                         remoteExperienceActive=restored.replaceHome
                         HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
-                            .put("status","rolled_back").put("package_version",restored.version))
+                            .put("status","rolled_back").put("package_version",restored.version)
+                            .put("runtime_package_version",restoredRuntime?.version ?: 0))
                     } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_previous_version"))
                 }
             }
@@ -1046,14 +1298,21 @@ private fun HamedDriverApp() {
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
+    LaunchedEffect(remoteConfig) {
+        if(remoteConfig!=null && DriverLocation.current!=null) recalculate(force=true)
+    }
     LaunchedEffect(bridgeToken,economyMode) {
         val token=bridgeToken
-        if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
+        if(token.isNullOrBlank()) { remoteExperience=null; stagedRemoteExperience=null; remoteRuntimeExperience=null; stagedRemoteRuntimeExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
         remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
         stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+        remoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.cached(context,token) }
+        stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
         while(true) {
             val staged=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+            val runtime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
             if(staged!=null) stagedRemoteExperience=staged
+            if(runtime!=null) stagedRemoteRuntimeExperience=runtime
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
@@ -1619,7 +1878,105 @@ private fun HamedDriverApp() {
                 }) { Text(if(arabic) "مسح" else "Erase") }},
                 dismissButton={TextButton(onClick={confirmDiagnosticReset=false}) { Text(if(arabic) "إلغاء" else "Cancel") }}
             )
-            if(remoteExperienceActive && remoteExperience!=null) {
+            if(remoteExperienceActive && remoteExperience!=null && remoteRuntimeExperience!=null) {
+                RemoteAppRuntimeHost(
+                    packageData=remoteRuntimeExperience!!,
+                    onCapability={ capability,args ->
+                        when(capability) {
+                            "map.zoom_in" -> if(map!=null) { runRemoteWorkflow("zoom_in");true } else false
+                            "map.zoom_out" -> if(map!=null) { runRemoteWorkflow("zoom_out");true } else false
+                            "map.set_zoom" -> map?.let { activeMap ->
+                                activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(args.optDouble("zoom")))
+                                true
+                            } ?: false
+                            "map.recenter" -> DriverLocation.current?.let { fix ->
+                                map?.let { activeMap ->
+                                    followMe=true
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    true
+                                } ?: false
+                            } ?: false
+                            "map.fit_route" -> if(map!=null && route!=null) { runRemoteWorkflow("fit_route");true } else false
+                            "hotspots.refresh" -> if(DriverLocation.current!=null) { recalculate(force=true);true } else false
+                            "hotspots.select" -> clusters.firstOrNull { it.id==args.optString("cluster_id") }?.let { selected ->
+                                target=selected
+                                map?.let { updateDestinationSource(it,selected) }
+                                status=if(arabic) "تم اختيار التجمع من الواجهة البعيدة" else "Hotspot selected from remote screen"
+                                true
+                            } ?: false
+                            "navigation.preview_route", "navigation.start_route" -> {
+                                val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                if(selected==null || DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_route")
+                                    true
+                                }
+                            }
+                            "navigation.preview_selected", "navigation.start_selected" -> target?.let { selected ->
+                                if(DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_selected")
+                                    true
+                                }
+                            } ?: false
+                            "dashboard.open" -> { showPlaces=true;true }
+                            "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
+                                if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
+                                true
+                            } else false
+                            "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                            "experience.rollback" -> {
+                                val token=bridgeToken
+                                if(token.isNullOrBlank()) false else {
+                                    scope.launch {
+                                        val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                                        val restoredExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                                        if(restoredRuntime!=null) remoteRuntimeExperience=restoredRuntime
+                                        if(restoredExperience!=null) {
+                                            remoteExperience=restoredExperience
+                                            remoteExperienceActive=restoredExperience.replaceHome
+                                        }
+                                    }
+                                    true
+                                }
+                            }
+                            else -> false
+                        }
+                    },
+                    mapContent={ mapProperties -> RemoteRuntimeMapSlot(gpsFix,clusters,route,isDarkTheme,mapProperties.optDouble("map_zoom",13.8)) },
+                    hotspotContent={
+                        LazyColumn(modifier=Modifier.fillMaxWidth().height(260.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            items(clusters.take(30)) { cluster ->
+                                Surface(color=Deep,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text=(if(arabic) "تجمع " else "Cluster ")+cluster.id+" · "+cluster.count+(if(arabic) " مطاعم" else " restaurants"),
+                                        modifier=Modifier.padding(10.dp),color=White,fontSize=13.sp
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onClose={ remoteExperienceActive=false },
+                    arabic=arabic,
+                    canRollback=RemoteAppRuntimeClient.hasRollback(context),
+                    onRollback={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank()) scope.launch {
+                            val restored=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                            val restoredExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                            if(restored!=null) remoteRuntimeExperience=restored
+                            if(restoredExperience!=null) {
+                                remoteExperience=restoredExperience
+                                remoteExperienceActive=restoredExperience.replaceHome
+                            }
+                        }
+                    },
+                    onHealthy={
+                        remoteRuntimeExperience?.let { RemoteAppRuntimeClient.markHealthy(context,it.version) }
+                        remoteExperience?.let { RemoteExperienceClient.markHealthy(context,it.version) }
+                    }
+                )
+            } else if(remoteExperienceActive && remoteExperience!=null) {
                 RemoteExperienceHost(
                     experience=remoteExperience!!,
                     isStaged=false,
@@ -1638,6 +1995,92 @@ private fun HamedDriverApp() {
                     onHealthy={ remoteExperience?.let { RemoteExperienceClient.markHealthy(context,it.version) } },
                     onClose={ remoteExperienceActive=false },
                     onCapability={ capability -> runRemoteWorkflow(capability) }
+                )
+            } else if(showRemoteExperiencePreview && stagedRemoteRuntimeExperience!=null) {
+                RemoteAppRuntimeHost(
+                    packageData=stagedRemoteRuntimeExperience!!,
+                    isStaged=true,
+                    onCapability={ capability,args ->
+                        when(capability) {
+                            "map.zoom_in" -> if(map!=null) { runRemoteWorkflow("zoom_in");true } else false
+                            "map.zoom_out" -> if(map!=null) { runRemoteWorkflow("zoom_out");true } else false
+                            "map.set_zoom" -> map?.let { activeMap ->
+                                activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(args.optDouble("zoom")))
+                                true
+                            } ?: false
+                            "map.recenter" -> DriverLocation.current?.let { fix ->
+                                map?.let { activeMap ->
+                                    followMe=true
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    true
+                                } ?: false
+                            } ?: false
+                            "map.fit_route" -> if(map!=null && route!=null) { runRemoteWorkflow("fit_route");true } else false
+                            "hotspots.refresh" -> if(DriverLocation.current!=null) { recalculate(force=true);true } else false
+                            "hotspots.select" -> clusters.firstOrNull { it.id==args.optString("cluster_id") }?.let { selected ->
+                                target=selected
+                                map?.let { updateDestinationSource(it,selected) }
+                                status=if(arabic) "تم اختيار التجمع من الواجهة البعيدة" else "Hotspot selected from remote screen"
+                                true
+                            } ?: false
+                            "navigation.preview_route", "navigation.start_route" -> {
+                                val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                if(selected==null || DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_route")
+                                    true
+                                }
+                            }
+                            "navigation.preview_selected", "navigation.start_selected" -> target?.let { selected ->
+                                if(DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_selected")
+                                    true
+                                }
+                            } ?: false
+                            "dashboard.open" -> { showPlaces=true;true }
+                            "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
+                                if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
+                                true
+                            } else false
+                            "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                            else -> false
+                        }
+                    },
+                    mapContent={ mapProperties -> RemoteRuntimeMapSlot(gpsFix,clusters,route,isDarkTheme,mapProperties.optDouble("map_zoom",13.8)) },
+                    hotspotContent={
+                        LazyColumn(modifier=Modifier.fillMaxWidth().height(260.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            items(clusters.take(30)) { cluster ->
+                                Surface(color=Deep,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text=(if(arabic) "تجمع " else "Cluster ")+cluster.id+" · "+cluster.count+(if(arabic) " مطاعم" else " restaurants"),
+                                        modifier=Modifier.padding(10.dp),color=White,fontSize=13.sp
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onClose={ showRemoteExperiencePreview=false },
+                    arabic=arabic,
+                    onActivate={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank() && stagedRemoteExperience!=null) scope.launch {
+                            val runtimeActivated=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.activateStaged(context,token) }
+                            val experienceActivated=withContext(Dispatchers.IO) { RemoteExperienceClient.activateStaged(context,token) }
+                            if(runtimeActivated!=null && experienceActivated!=null) {
+                                remoteRuntimeExperience=runtimeActivated
+                                remoteExperience=experienceActivated
+                                stagedRemoteRuntimeExperience=null
+                                stagedRemoteExperience=null
+                                remoteExperienceActive=experienceActivated.replaceHome
+                                showRemoteExperiencePreview=false
+                            } else {
+                                if(runtimeActivated!=null) withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                                if(experienceActivated!=null) withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                                status=if(arabic) "فشل تفعيل الحزمة المتوافقة؛ لم يتم اعتماد التغيير" else "Compatible package activation failed; change was not committed"
+                            }
+                        }
+                    }
                 )
             } else if(showRemoteExperiencePreview && (stagedRemoteExperience ?: remoteExperience)!=null) {
                 RemoteExperienceHost(
@@ -2155,4 +2598,34 @@ private fun updateRouteSources(
         maneuverFeatures.put(JSONObject().put("type","Feature").put("geometry",JSONObject().put("type","Point").put("coordinates",JSONArray().put(point.second).put(point.first))).put("properties",JSONObject().put("bearing",routeBearing(points,index))))
     }
     map.style?.getSourceAs<GeoJsonSource>("hamed-maneuvers")?.setGeoJson(JSONObject().put("type","FeatureCollection").put("features",maneuverFeatures).toString())
+}
+
+
+@Composable
+private fun RemoteRuntimeMapSlot(
+    location: Location?,
+    clusters: List<RestaurantCluster>,
+    route: RoutePlan?,
+    dark: Boolean,
+    zoom: Double
+) {
+    val context=LocalContext.current
+    val mapView=remember { MapView(context).apply { onCreate(Bundle()) } }
+    AndroidView(factory={ mapView },modifier=Modifier.fillMaxSize(),update={})
+    DisposableMapLifecycle(mapView)
+    LaunchedEffect(mapView,dark,location?.latitude,location?.longitude,clusters,route,zoom) {
+        mapView.getMapAsync { remoteMap ->
+            remoteMap.setStyle(
+                Style.Builder().fromUri(if(dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty")
+            ) { style ->
+                addMapLayers(style)
+                updateClusterSource(remoteMap,clusters,location,4500.0)
+                updateUserSource(remoteMap,location,location?.bearing ?: 0f)
+                updateDestinationSource(remoteMap,null)
+                if(route!=null) updateRouteSources(remoteMap,route,0.0,includeProgress=false)
+                val center=location?.let { LatLng(it.latitude,it.longitude) } ?: LatLng(24.7136,46.6753)
+                remoteMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(center,zoom.coerceIn(3.0,20.5)))
+            }
+        }
+    }
 }

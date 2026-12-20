@@ -2,7 +2,7 @@ name: Signed Android Release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, remote-evolution-host-v1]
     paths:
       - 'android/**'
       - '.github/workflows/signed-release.yml'
@@ -76,6 +76,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Verify remote evolution host source set
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeClient.kt
+          test -s android/app/src/main/java/com/hamed/delivery2/RemoteClusterRanking.kt
+          grep -q 'RemoteClusterRanking.rank' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"navigation.preview_selected"' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q '"navigation.start_selected"' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"local_preference"' android/app/src/main/java/com/hamed/delivery2/RemoteRuleEngine.kt
+          grep -q 'runCatching { CourierRules.applyRemoteRankingConfig' android/app/src/main/java/com/hamed/delivery2/RemoteConfigClient.kt
+          test -s android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          test -s android/app/src/test/java/com/hamed/delivery2/RemoteAppRuntimeTest.kt
+          grep -q '"execute_remote_workflow" ->' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'RemoteAppRuntimeClient.fetch(context,token)' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'RemoteAppRuntime.NodeType.METRIC' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'mapProperties -> RemoteRuntimeMapSlot' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'map_zoom must be between 3 and 20.5' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q '"navigation.start_route"' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q '"navigation.preview_route"' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q '"hotspots.select" -> {' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'hotspots.select' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q '"bridge_command", id in bridgeCapabilities' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q 'if (root == null) null else parseRuntime(root)' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeClient.kt
+          grep -q 'screen?.text' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'val textEn' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q 'arabic=arabic' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
+          grep -q 'Text(displayText)' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'parsesEnglishScreenAndNodeLabels' android/app/src/test/java/com/hamed/delivery2/RemoteAppRuntimeTest.kt
+          grep -q 'verticalScroll(rememberScrollState())' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'fun parseWorkflowSteps' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
       - name: Run unit tests and build signed release APKs
         working-directory: android
         run: gradle testDebugUnitTest assembleRelease
@@ -88,8 +120,11 @@ jobs:
           test "${#apks[@]}" -gt 0
           mkdir -p release-output
           for apk in "${apks[@]}"; do
-            aapt_bin="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
-            test -n "$aapt_bin" && test -x "$aapt_bin"
+            build_tools_dir="$(dirname "$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)")"
+            aapt_bin="$build_tools_dir/aapt"
+            apksigner_bin="$build_tools_dir/apksigner"
+            test -x "$aapt_bin"
+            test -x "$apksigner_bin"
             badging="$("$aapt_bin" dump badging "$apk")"
             export APK_BADGING="$badging"
             python - <<'PY'
@@ -103,8 +138,9 @@ jobs:
           assert name == "2.0.0", name
           print({"package":package,"versionCode":code,"versionName":name})
           PY
-            apksigner verify --verbose --print-certs "$apk"
-            apksigner verify --print-certs "$apk" | grep -q "Signer #1 certificate SHA-256 digest"
+            signature_report="$("$apksigner_bin" verify --verbose --print-certs "$apk")"
+            printf '%s\\n' "$signature_report"
+            printf '%s\\n' "$signature_report" | grep -qi "certificate SHA-256 digest: 7dd1a8e93f5a38cd7a62adc9ff88c5d6e6b4a34b94f2aa11e1e3abd038c2e585"
             python - "$apk" <<'PY'
           import hashlib, sqlite3, sys, tempfile, zipfile
           apk=sys.argv[1]
