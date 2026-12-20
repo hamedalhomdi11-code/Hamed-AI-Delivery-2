@@ -40,6 +40,12 @@ object GpsDiagnosticAdvisor {
             0.99,
             true
         )
+        "gps_provider_disabled" -> DiagnosticAdvice(
+            "Android location provider is disabled",
+            "Enable device location services, then wait for a fresh GPS fix before navigation.",
+            0.99,
+            true
+        )
         "route_calculation_failed" -> DiagnosticAdvice(
             "Route service did not return a route",
             "Keep the current route and check connectivity before retrying; do not replace it with a straight-line path.",
