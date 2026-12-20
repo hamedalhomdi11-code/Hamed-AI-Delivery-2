@@ -983,6 +983,7 @@ private fun HamedDriverApp() {
                     .put("rollback_available",RemoteExperienceClient.hasRollback(context))
                     .put("declarative_ui_runtime",true)
                     .put("remote_runtime_schema",RemoteAppRuntime.SCHEMA_VERSION)
+                    .put("remote_workflow_execution",true)
                     .put("remote_capabilities",RemoteAppRuntime.capabilityRegistry())
                     .put("remote_native_code_install","unsupported_by_design")
                     .put("package_activation_requires_preview",true))
