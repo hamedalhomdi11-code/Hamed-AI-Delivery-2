@@ -42,6 +42,16 @@ class RemoteAppRuntimeTest {
         assertEquals("ui.navigate", parsed.getOrThrow().workflows["open_map"]!!.single().capability)
     }
 
+    @Test fun parsesEnglishScreenAndNodeLabels() {
+        val json = validPackage()
+        json.getJSONArray("screens").getJSONObject(0).put("text", "الرئيسية").put("text_en", "Home")
+        json.getJSONArray("screens").getJSONObject(0).getJSONArray("children")
+            .getJSONObject(0).put("text_en", "Open map")
+        val parsed = RemoteAppRuntime.parse(json, "digest").getOrThrow()
+        assertEquals("Home", parsed.screens["home"]!!.textEn)
+        assertEquals("Open map", parsed.screens["home"]!!.children.single().textEn)
+    }
+
     @Test fun acceptsExtendedVisualComponentsAndBoundedStyles() {
         val json = validPackage()
         val home = json.getJSONArray("screens").getJSONObject(0)
