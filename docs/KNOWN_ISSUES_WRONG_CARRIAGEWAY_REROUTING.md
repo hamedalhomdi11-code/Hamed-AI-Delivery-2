@@ -139,3 +139,19 @@ Design a hybrid remote-update architecture:
 6. The documentation clearly states when a native APK update is still required.
 
 **Implementation boundary:** This is a planned architectural capability, not something the current bridge already provides. It requires deliberate Android app and backend design; some future feature additions can be remote-only, but not every possible Android feature can be added remotely without an APK update.
+
+
+### User clarification — strict no-reinstall objective (2026-12-20)
+
+The user explicitly rejects an architecture that routinely falls back to asking them to install a new APK for more complex changes. The target requirement is a remotely managed application with the broadest practical ability to repair, modify, and add features through Render, without reinstalling the app.
+
+Treat **no APK reinstall** as a primary design objective, not merely a convenience for configuration changes. Investigate a highly modular, remotely managed architecture before proposing any reinstall-dependent workflow. Maximize remote extensibility for UI, workflows, business logic, rules, data, and backend capabilities; expose a documented remote capability/plugin interface where technically and policy-compliantly possible.
+
+**Important feasibility boundary:** Do not promise literally arbitrary modification of every part of an installed Android app without reinstall. Android does not grant a backend service the ability to replace the installed APK's native code, manifest, permissions, or privileged OS integrations at will. Dynamic code loading and downloadable modules are constrained by Android security and app-distribution policies, and must be assessed against the app's distribution channel and current platform rules. A design can minimize or avoid reinstall for a large, explicitly defined set of changes, but absolute zero-reinstall support for every conceivable change cannot be guaranteed.
+
+Before implementation, produce a concrete architecture and capability matrix that:
+- Maximizes remote-only changes and makes them the default path.
+- Identifies all app capabilities that must be anticipated and included in the initial native shell/runtime to avoid future APK changes where possible.
+- Defines secure module/workflow loading, signing/integrity, permissions, compatibility, staged rollout, rollback, offline behavior, and auditability.
+- Lists unavoidable platform limits plainly, without disguising them as Render limitations.
+- Does not claim the requirement is fully achieved until tested on the installed app.
