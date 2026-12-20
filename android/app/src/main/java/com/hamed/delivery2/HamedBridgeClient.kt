@@ -11,7 +11,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 object HamedBridgeClient {
-    private const val BASE = "https://hamed-ai-delivery2-chatgpt-bridge.onrender.com"
+    internal const val BASE_URL = "https://hamed-ai-delivery2-chatgpt-bridge.onrender.com"
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -27,7 +27,7 @@ object HamedBridgeClient {
     fun pair(code: String): String {
         val body = JSONObject().put("code", code).toString()
             .toRequestBody("application/json; charset=utf-8".toMediaType())
-        val request = Request.Builder().url("$BASE/v1/pair").post(body).build()
+        val request = Request.Builder().url("$BASE_URL/v1/pair").post(body).build()
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw IOException("Pairing failed (${response.code})")
@@ -45,7 +45,7 @@ object HamedBridgeClient {
     private fun openSocket() {
         if (stopped || socket != null) return
         val currentToken = token ?: return
-        val request = Request.Builder().url(BASE.replaceFirst("https://", "wss://") + "/device/ws")
+        val request = Request.Builder().url(BASE_URL.replaceFirst("https://", "wss://") + "/device/ws")
             .header("Authorization", "Bearer $currentToken").build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
