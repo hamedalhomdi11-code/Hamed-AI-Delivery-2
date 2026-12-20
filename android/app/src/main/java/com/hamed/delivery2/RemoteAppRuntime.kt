@@ -157,6 +157,15 @@ object RemoteAppRuntime {
                 "$path has invalid numeric style value"
             }
             if (value is String) require(value.length <= 64) { "$path has oversized style value" }
+            if (key == "map_zoom") require(value is Number && value.toDouble() in 3.0..20.5) {
+                "$path map_zoom must be between 3 and 20.5"
+            }
+            if (key == "map_height") require(value is Number && value.toDouble() in 120.0..720.0) {
+                "$path map_height must be between 120 and 720"
+            }
+            if (type == NodeType.PROGRESS && key == "value") require(value is Number && value.toDouble() in 0.0..1.0) {
+                "$path progress value must be between 0 and 1"
+            }
         }
         val childrenJson = json.optJSONArray("children") ?: JSONArray()
         require(childrenJson.length() <= MAX_NODES) { "$path has too many children" }
