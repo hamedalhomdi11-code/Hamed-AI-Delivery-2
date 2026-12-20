@@ -1092,6 +1092,23 @@ private fun HamedDriverApp() {
                                 }
                             }
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="gps_filtered_fix" }
+                                        .mapNotNull { event ->
+                                            val lat=event.optDouble("latitude",Double.NaN);val lon=event.optDouble("longitude",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "نقاط GPS المُفلترة" else "Filtered GPS fixes"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                    }
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="gps_filtered_fix" }>=2) {
+                                    Text(if(arabic) "عرض GPS المُفلتر" else "Replay filtered GPS")
+                                }
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                                 OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
                                     Text(if(arabic) "مسح السجلات" else "Erase logs")
                                 }
