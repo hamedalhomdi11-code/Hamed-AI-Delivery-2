@@ -43,19 +43,23 @@ object RemoteAppRuntime {
      * Capability IDs are stable host APIs. A package may compose them but cannot
      * invent a capability or pass arbitrary code/URLs/intent targets to the host.
      */
+    private data class CapabilitySpec(val allowed: Set<String>, val required: Set<String> = emptySet())
+
     private val capabilityArguments = mapOf(
-        "map.zoom_in" to emptySet<String>(),
-        "map.zoom_out" to emptySet<String>(),
-        "map.recenter" to emptySet<String>(),
-        "map.fit_route" to emptySet<String>(),
-        "navigation.preview_route" to setOf("destination_id"),
-        "navigation.start_route" to setOf("destination_id"),
-        "hotspots.refresh" to emptySet<String>(),
-        "hotspots.select" to setOf("cluster_id"),
-        "dashboard.open" to emptySet<String>(),
-        "wait_timer.start" to emptySet<String>(),
-        "wait_timer.stop" to emptySet<String>(),
-        "experience.rollback" to emptySet<String>()
+        "ui.navigate" to CapabilitySpec(setOf("screen_id"), setOf("screen_id")),
+        "map.zoom_in" to CapabilitySpec(emptySet()),
+        "map.zoom_out" to CapabilitySpec(emptySet()),
+        "map.recenter" to CapabilitySpec(emptySet()),
+        "map.fit_route" to CapabilitySpec(emptySet()),
+        "map.set_zoom" to CapabilitySpec(setOf("zoom"), setOf("zoom")),
+        "navigation.preview_route" to CapabilitySpec(setOf("destination_id"), setOf("destination_id")),
+        "navigation.start_route" to CapabilitySpec(setOf("destination_id"), setOf("destination_id")),
+        "hotspots.refresh" to CapabilitySpec(emptySet()),
+        "hotspots.select" to CapabilitySpec(setOf("cluster_id"), setOf("cluster_id")),
+        "dashboard.open" to CapabilitySpec(emptySet()),
+        "wait_timer.start" to CapabilitySpec(emptySet()),
+        "wait_timer.stop" to CapabilitySpec(emptySet()),
+        "experience.rollback" to CapabilitySpec(emptySet())
     )
 
     fun parse(packageJson: JSONObject, digest: String): Result<ScreenPackage> = runCatching {
@@ -89,12 +93,19 @@ object RemoteAppRuntime {
             val steps = (0 until stepsJson.length()).map { index ->
                 val step = stepsJson.getJSONObject(index)
                 val capability = step.getString("capability")
-                val allowed = capabilityArguments[capability] ?: error("Unknown capability: $capability")
+                val spec = capabilityArguments[capability] ?: error("Unknown capability: $capability")
                 val args = step.optJSONObject("arguments") ?: JSONObject()
                 val argKeys = args.keys().asSequence().toSet()
-                require(argKeys.all { it in allowed }) { "Unsupported arguments for $capability" }
-                require(allowed.all { key -> !args.has(key) || args.optString(key).length <= 160 }) {
+                require(argKeys.all { it in spec.allowed }) { "Unsupported arguments for $capability" }
+                require(spec.required.all { args.has(it) && args.optString(it).isNotBlank() }) {
+                    "Missing required arguments for $capability"
+                }
+                require(argKeys.all { key -> args.optString(key).length <= 160 }) {
                     "Invalid capability argument"
+                }
+                if (capability == "map.set_zoom") {
+                    val zoom = args.optDouble("zoom", Double.NaN)
+                    require(zoom.isFinite() && zoom in 3.0..20.5) { "Map zoom must be between 3 and 20.5" }
                 }
                 WorkflowStep(capability, JSONObject(args.toString()))
             }
@@ -164,10 +175,11 @@ object RemoteAppRuntime {
 
     /** Stable registry exposed to the bridge so authoring tools can discover host features. */
     fun capabilityRegistry(): JSONArray = JSONArray().apply {
-        capabilityArguments.forEach { (id, args) ->
+        capabilityArguments.forEach { (id, spec) ->
             put(JSONObject()
                 .put("id", id)
-                .put("arguments", JSONArray(args.sorted()))
+                .put("arguments", JSONArray(spec.allowed.sorted()))
+                .put("required_arguments", JSONArray(spec.required.sorted()))
                 .put("remote_composable", true))
         }
     }
