@@ -1,0 +1,174 @@
+package com.hamed.delivery2
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Remote app runtime v1.
+ *
+ * Remote packages are declarative data, never downloaded executable code. The host
+ * interprets bounded screen trees and workflows through an explicit capability
+ * registry. This makes layouts and supported workflows replaceable without an APK.
+ */
+object RemoteAppRuntime {
+    const val SCHEMA_VERSION = 1
+    private const val MAX_NODES = 250
+    private const val MAX_DEPTH = 12
+    private const val MAX_WORKFLOW_STEPS = 40
+    private const val MAX_TEXT = 2_000
+
+    enum class NodeType { SCREEN, COLUMN, ROW, TEXT, BUTTON, MAP, CLUSTER_LIST, SPACER, CARD }
+
+    data class UiNode(
+        val type: NodeType,
+        val id: String,
+        val text: String?,
+        val action: String?,
+        val properties: JSONObject,
+        val children: List<UiNode>
+    )
+
+    data class WorkflowStep(val capability: String, val arguments: JSONObject)
+    data class ScreenPackage(
+        val version: Int,
+        val startScreen: String,
+        val screens: Map<String, UiNode>,
+        val workflows: Map<String, List<WorkflowStep>>,
+        val sourceDigest: String
+    )
+
+    data class ValidationError(val path: String, val reason: String)
+
+    /**
+     * Capability IDs are stable host APIs. A package may compose them but cannot
+     * invent a capability or pass arbitrary code/URLs/intent targets to the host.
+     */
+    private val capabilityArguments = mapOf(
+        "map.zoom_in" to emptySet<String>(),
+        "map.zoom_out" to emptySet<String>(),
+        "map.recenter" to emptySet<String>(),
+        "map.fit_route" to emptySet<String>(),
+        "navigation.preview_route" to setOf("destination_id"),
+        "navigation.start_route" to setOf("destination_id"),
+        "hotspots.refresh" to emptySet<String>(),
+        "hotspots.select" to setOf("cluster_id"),
+        "dashboard.open" to emptySet<String>(),
+        "wait_timer.start" to emptySet<String>(),
+        "wait_timer.stop" to emptySet<String>(),
+        "experience.rollback" to emptySet<String>()
+    )
+
+    fun parse(packageJson: JSONObject, digest: String): Result<ScreenPackage> = runCatching {
+        require(packageJson.optInt("runtime_schema", -1) == SCHEMA_VERSION) { "Unsupported runtime schema" }
+        val version = packageJson.optInt("version", -1)
+        require(version > 0) { "Package version must be positive" }
+        val screenArray = packageJson.optJSONArray("screens") ?: error("screens is required")
+        require(screenArray.length() in 1..24) { "A package must contain 1..24 screens" }
+        val screens = linkedMapOf<String, UiNode>()
+        var count = 0
+        for (i in 0 until screenArray.length()) {
+            val screen = screenArray.getJSONObject(i)
+            val id = screen.getString("id")
+            require(validId(id) && !screens.containsKey(id)) { "Invalid or duplicate screen id" }
+            val root = parseNode(screen, "screens[$i]", 0) { count++ }
+            require(root.type == NodeType.SCREEN) { "Each screen root must be screen" }
+            screens[id] = root
+        }
+        val start = packageJson.getString("start_screen")
+        require(screens.containsKey(start)) { "start_screen does not exist" }
+
+        val workflowObject = packageJson.optJSONObject("workflows") ?: JSONObject()
+        require(workflowObject.length() <= 80) { "Too many workflows" }
+        val workflows = linkedMapOf<String, List<WorkflowStep>>()
+        val keys = workflowObject.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            require(validId(id)) { "Invalid workflow id" }
+            val stepsJson = workflowObject.getJSONArray(id)
+            require(stepsJson.length() in 1..MAX_WORKFLOW_STEPS) { "Invalid workflow step count" }
+            val steps = (0 until stepsJson.length()).map { index ->
+                val step = stepsJson.getJSONObject(index)
+                val capability = step.getString("capability")
+                val allowed = capabilityArguments[capability] ?: error("Unknown capability: $capability")
+                val args = step.optJSONObject("arguments") ?: JSONObject()
+                val argKeys = args.keys().asSequence().toSet()
+                require(argKeys.all { it in allowed }) { "Unsupported arguments for $capability" }
+                require(allowed.all { key -> !args.has(key) || args.optString(key).length <= 160 }) {
+                    "Invalid capability argument"
+                }
+                WorkflowStep(capability, JSONObject(args.toString()))
+            }
+            workflows[id] = steps
+        }
+        validateActions(screens.values, workflows)
+        ScreenPackage(version, start, screens, workflows, digest)
+    }
+
+    private fun parseNode(
+        json: JSONObject,
+        path: String,
+        depth: Int,
+        countNode: () -> Unit
+    ): UiNode {
+        require(depth <= MAX_DEPTH) { "$path exceeds maximum nesting depth" }
+        countNode()
+        val type = runCatching { NodeType.valueOf(json.getString("type").uppercase()) }
+            .getOrElse { error("$path has unsupported node type") }
+        val id = json.optString("id", "")
+        require(validId(id)) { "$path has invalid node id" }
+        val text = if (json.has("text")) json.getString("text") else null
+        require(text == null || text.length <= MAX_TEXT) { "$path text is too long" }
+        val action = json.optString("action").takeIf { it.isNotBlank() }
+        if (type == NodeType.BUTTON) require(action != null) { "$path button requires workflow action" }
+        if (action != null) require(validId(action)) { "$path has invalid action id" }
+        val properties = json.optJSONObject("properties") ?: JSONObject()
+        val allowedProperties = setOf(
+            "weight", "height", "width", "padding", "gap", "background",
+            "text_size", "text_color", "corner_radius", "map_height", "map_zoom"
+        )
+        val propertyKeys = properties.keys().asSequence().toSet()
+        require(propertyKeys.all { it in allowedProperties }) { "$path has unsupported style property" }
+        for (key in propertyKeys) {
+            val value = properties.get(key)
+            if (value is Number) require(value.toDouble().isFinite() && value.toDouble() in -1000.0..1000.0) {
+                "$path has invalid numeric style value"
+            }
+            if (value is String) require(value.length <= 64) { "$path has oversized style value" }
+        }
+        val childrenJson = json.optJSONArray("children") ?: JSONArray()
+        require(childrenJson.length() <= MAX_NODES) { "$path has too many children" }
+        require(type in setOf(NodeType.SCREEN, NodeType.COLUMN, NodeType.ROW, NodeType.CARD) ||
+            childrenJson.length() == 0) { "$path node type cannot contain children" }
+        val children = (0 until childrenJson.length()).map { index ->
+            parseNode(childrenJson.getJSONObject(index), "$path.children[$index]", depth + 1, countNode)
+        }
+        return UiNode(type, id, text, action, JSONObject(properties.toString()), children)
+    }
+
+    private fun validateActions(screens: Collection<UiNode>, workflows: Map<String, List<WorkflowStep>>) {
+        fun visit(node: UiNode) {
+            if (node.action != null) require(workflows.containsKey(node.action)) {
+                "Button references missing workflow: ${node.action}"
+            }
+            node.children.forEach(::visit)
+        }
+        screens.forEach(::visit)
+    }
+
+    private fun validId(value: String): Boolean =
+        value.matches(Regex("[A-Za-z][A-Za-z0-9_.-]{0,47}"))
+
+    /** Resolves a workflow only after validation; callers dispatch each step via host APIs. */
+    fun workflow(packageData: ScreenPackage, id: String): List<WorkflowStep>? =
+        packageData.workflows[id]?.map { WorkflowStep(it.capability, JSONObject(it.arguments.toString())) }
+
+    /** Stable registry exposed to the bridge so authoring tools can discover host features. */
+    fun capabilityRegistry(): JSONArray = JSONArray().apply {
+        capabilityArguments.forEach { (id, args) ->
+            put(JSONObject()
+                .put("id", id)
+                .put("arguments", JSONArray(args.sorted()))
+                .put("remote_composable", true))
+        }
+    }
+}
