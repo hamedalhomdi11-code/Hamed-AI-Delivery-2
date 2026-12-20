@@ -20,6 +20,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -33,6 +34,7 @@ class LocationTrackingService : Service() {
     private var locationManager: LocationManager? = null
     private var listener: LocationListener? = null
     private val gpsFilter = GpsMotionFilter()
+    private val gpsAnomalyDetector = GpsAnomalyDetector()
     private var requestStartedAtMillis = 0L
     private var sensorManager: SensorManager? = null
     private var rotationSensor: Sensor? = null
@@ -54,11 +56,13 @@ class LocationTrackingService : Service() {
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        rotationSensor?.let { sensorManager?.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_GAME) }
+        configureRotationSensor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startAsForeground()
+        configureRotationSensor()
+        GpsBlackBox.recordNavigationEvent(this, "app_health", org.json.JSONObject().put("event", "location_service_started").put("sdk", Build.VERSION.SDK_INT))
         beginLocationUpdates()
         return START_STICKY
     }
@@ -117,15 +121,42 @@ class LocationTrackingService : Service() {
         requestStartedAtMillis = System.currentTimeMillis()
         val callback = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                // Ignore cached/historical callbacks delivered before this tracking session began.
-                if (location.time < requestStartedAtMillis) return
-                if (location.isFromMockProvider) return
+                // Record every raw fix before any rejection or filtering decision.
+                GpsBlackBox.recordRawFix(this@LocationTrackingService, location, requestStartedAtMillis)
+                if (location.time < requestStartedAtMillis) {
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "stale_before_session")
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "stale_before_session", SystemClock.elapsedRealtime(),
+                        if(location.hasAccuracy()) location.accuracy else null))
+                    return
+                }
+                if (location.isFromMockProvider) {
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, "mock_provider")
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, "mock_provider", SystemClock.elapsedRealtime(),
+                        if(location.hasAccuracy()) location.accuracy else null))
+                    return
+                }
                 val rawAccuracy = if (location.hasAccuracy()) location.accuracy else 999f
                 val filtered = gpsFilter.update(
                     location.latitude, location.longitude, rawAccuracy, location.time,
                     if (location.hasBearing()) location.bearing else null,
                     if (location.hasSpeed()) location.speed else null
-                ) ?: return
+                )
+                if (filtered == null) {
+                    val reason = when {
+                        !location.latitude.isFinite() || !location.longitude.isFinite() ||
+                            location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0 -> "invalid_coordinates"
+                        !location.hasAccuracy() -> "missing_accuracy"
+                        else -> gpsFilter.lastRejectionReason()
+                    }
+                    GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, reason)
+                    recordGpsAnomaly(gpsAnomalyDetector.observe(false, reason, SystemClock.elapsedRealtime(),
+                        if(location.hasAccuracy()) location.accuracy else null))
+                    return
+                }
+                GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, true, "accepted_by_motion_filter")
+                recordGpsAnomaly(gpsAnomalyDetector.observe(true, "accepted", SystemClock.elapsedRealtime(), filtered.accuracy))
+                GpsBlackBox.recordFilteredFix(this@LocationTrackingService, filtered.timeMillis, filtered.latitude,
+                    filtered.longitude, filtered.accuracy, filtered.speed, filtered.bearing)
                 prefs.edit()
                     .putString("lat", filtered.latitude.toString())
                     .putString("lon", filtered.longitude.toString())
@@ -146,22 +177,54 @@ class LocationTrackingService : Service() {
                     .putExtra("has_bearing", true))
             }
             override fun onProviderDisabled(provider: String) {
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "app_health",
+                    org.json.JSONObject().put("event", "location_provider_disabled").put("provider", provider))
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "gps_anomaly",
+                    org.json.JSONObject().put("code","gps_provider_disabled").put("severity","critical")
+                        .put("detail","Location provider was disabled by the operating system"))
                 prefs.edit().putString("location_error", "GPS_PROVIDER_DISABLED").apply()
             }
             override fun onProviderEnabled(provider: String) {
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "app_health",
+                    org.json.JSONObject().put("event", "location_provider_enabled").put("provider", provider))
                 prefs.edit().remove("location_error").apply()
             }
             @Deprecated("Deprecated in Android")
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         }
         try {
-            manager.requestLocationUpdates(provider, 1000L, 0f, callback, Looper.getMainLooper())
+            val economyMode = prefs.getBoolean("economy_mode", false)
+            manager.requestLocationUpdates(
+                provider,
+                if (economyMode) 2500L else 1000L,
+                if (economyMode) 3f else 0f,
+                callback,
+                Looper.getMainLooper()
+            )
             locationManager = manager
             listener = callback
         } catch (_: SecurityException) {
             prefs.edit().putBoolean("tracking_active", false).putString("location_error", "LOCATION_PERMISSION_DENIED").apply()
             stopSelf()
         }
+    }
+
+    private fun configureRotationSensor() {
+        sensorManager?.unregisterListener(rotationListener)
+        val economyMode = getSharedPreferences("driver_core", Context.MODE_PRIVATE).getBoolean("economy_mode", false)
+        rotationSensor?.let { sensorManager?.registerListener(rotationListener, it,
+            if (economyMode) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME) }
+    }
+
+    private fun recordGpsAnomaly(anomaly: GpsAnomaly?) {
+        if (anomaly == null) return
+        GpsBlackBox.recordNavigationEvent(this, "gps_anomaly", org.json.JSONObject()
+            .put("code", anomaly.code).put("severity", anomaly.severity)
+            .put("consecutive_rejected", anomaly.consecutiveRejected)
+            .put("event_time_ms", System.currentTimeMillis())
+            .put("elapsed_realtime_ms", anomaly.eventTimeMillis)
+            .put("accuracy_m", anomaly.accuracyMeters ?: org.json.JSONObject.NULL)
+            .put("detail", anomaly.detail))
     }
 
     private fun createNotificationChannel() {
@@ -177,6 +240,7 @@ class LocationTrackingService : Service() {
         sensorManager?.unregisterListener(rotationListener)
         getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
             .edit().putBoolean("tracking_active", false).apply()
+        GpsBlackBox.recordNavigationEvent(this, "app_health", org.json.JSONObject().put("event", "location_service_stopped"))
         super.onDestroy()
     }
 
