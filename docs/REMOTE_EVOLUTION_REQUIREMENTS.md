@@ -67,3 +67,44 @@ The remote architecture must provide a documented, authenticated, bidirectional 
 
 The current `HamedBridgeClient.kt` supports a persistent authenticated WebSocket, receiving allowlisted command messages, sending structured state, and acknowledging commands. The current gateway `main.py` exposes authenticated command submission/status and device-state endpoints. However, the inspected Android source and repository tree do not show an implemented screenshot-capture/upload pipeline or a screenshot retrieval/review workflow. Therefore this visual feedback requirement is **not implemented or verified** in the current Build 58; it is a required next engineering milestone, not a current capability.
 
+
+## Universal assistant-accessible capabilities and real-world context (new mandatory requirement — 2026-12-20)
+
+The user requires that, when they ask the assistant to retrieve or act on information such as the phone's current location, current local time, an image/screenshot, or another device/app datum, the system provide a real, authorized, inspectable path to that information rather than merely reporting that the phone is connected.
+
+### Required capability gateway
+
+1. Implement a documented capability registry/API exposed through the authenticated Render bridge and the approved ChatGPT/operator integration. It must list each capability, its input schema, permission level, freshness guarantees, result schema, and whether it is currently supported on this device/build.
+2. **Precise device location:** provide a user-authorized location request that returns latitude/longitude, accuracy radius, timestamp, provider/source, permission state, and freshness. Handle Android location permissions and background-location restrictions transparently. If permission is missing, location is stale, or GPS is unavailable, return a structured failure reason; never substitute a guessed neighborhood or cached point without clearly labelling it.
+3. **Local time and clock context:** expose the device's offset-aware local timestamp, time zone, and clock synchronization/status. Distinguish device time from server time and report both when relevant. The assistant may use an approved time utility independently, but must label the source and must not claim it came from the phone unless it did.
+4. **Images and screen evidence:** support a request/response flow for an app screenshot or a user-selected image, with secure upload and retrieval, correlation ID, capture timestamp, build/screen metadata, and privacy controls. For system-wide capture, obey MediaProjection consent and foreground-service requirements. Do not capture secretly.
+5. **Other device/app information:** define extensible, typed capabilities for approved data such as GPS diagnostics, network status, battery, app version, map state, route state, and user-approved files/images. Each capability must be least-privilege, allowlisted, auditable, and independently permission-gated where required.
+6. **Assistant-readable results:** results must be retrievable through a connected, authenticated tool path in a format the assistant can actually inspect (structured JSON for measurements/state; image artifact for images). A healthy heartbeat or device_connected=true is not proof that data retrieval or command execution works.
+7. **Truthful failure behavior:** every response must distinguish success, partial, unsupported, permission_required, stale_data, device_offline, backend_unavailable, and authorization_failed (or equivalent stable error codes). Include actionable diagnostics without leaking credentials or secrets. Never fabricate a location, timestamp, image, command result, or successful action.
+8. **End-to-end acceptance tests:** from a real paired physical phone, request current GPS, device local time, app screenshot, and at least one other approved diagnostic; retrieve each through the assistant/operator integration; verify timestamp, permissions, accuracy/freshness, image readability, correlation IDs, and error handling. Test denied permission, disabled GPS, stale data, expired auth, offline phone, and backend outage.
+
+## Automatic failure capture and requirements backlog (new mandatory operating rule — 2026-12-20)
+
+During user-directed testing and operation, whenever the assistant cannot complete a requested task, a tool/API fails, a capability is missing, or the result is incomplete or unreliable, the failure must be captured as a new item in this requirements document/backlog without waiting for the user to ask again.
+
+For every such item, record:
+- date/time (with timezone when known);
+- the user's requested outcome, summarized without unnecessary personal or sensitive data;
+- expected behavior versus actual result;
+- exact safe error/status and affected component (app, Android permission, bridge, Render, GitHub integration, assistant tool, or external service);
+- whether the task was partially completed and what was not done;
+- likely cause only when supported by evidence; otherwise mark it unknown;
+- a concrete engineering requirement/fix;
+- a reproducible acceptance test and verification status.
+
+Keep this ledger append-only: do not silently overwrite or erase earlier failures. Group duplicate failures where appropriate but preserve each occurrence/date. Never record passwords, API tokens, pairing secrets, private keys, or unnecessary personal data. Do not claim a failure has been logged until the document commit is confirmed. If GitHub/document access itself fails, disclose that and retain the failure in the current conversation so it can be appended when access is restored.
+
+### Initial failure entry — 2026-12-20
+
+- **Requested outcome:** read the phone's exact current GPS location through the Hamed AI Delivery 2 / Render connection so the assistant could choose a nearby repositioning point and draw/start a route on the phone.
+- **Expected:** authenticated device-state/location retrieval and, after user-directed confirmation as appropriate, a route command with a verifiable acknowledgement.
+- **Actual:** the public Render health check had indicated a connected device, but the protected /v1/device request returned HTTP 401. No authorized assistant-side bridge command/API action or credential was available in the connected tool surface. The separate precise-location lookup also returned no result in that turn. Therefore exact GPS was not read, and no route was drawn or navigation started.
+- **Evidence-based cause:** authorization/access path unavailable to the assistant in that session; the underlying phone GPS permission/state was not established. Do not conclude that the phone GPS hardware is faulty.
+- **Required fix:** implement and expose a narrowly scoped, authenticated assistant/operator capability for requesting current device location and approved device actions, with secure delegated authorization, typed results, correlation IDs, permission/freshness metadata, and acknowledgements. Do not require the user to paste secrets into chat.
+- **Acceptance test:** while the phone is paired, request its current location from the assistant integration; receive coordinates plus accuracy and timestamp; verify they match the device diagnostics; then issue a safe route-preview command and receive a correlated acknowledgement. Repeat with revoked permission and expired authorization and verify explicit structured failures.
+- **Status:** requirement recorded; implementation not yet done or verified.
