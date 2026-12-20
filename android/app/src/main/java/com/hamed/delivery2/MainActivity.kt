@@ -657,7 +657,13 @@ private fun HamedDriverApp() {
                             if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
                         }
                         var overviewShown=false
-                        map?.let { activeMap ->
+                        var activeOverviewMap=map
+                        val mapWaitDeadline=System.currentTimeMillis()+5_000L
+                        while(activeOverviewMap==null && System.currentTimeMillis()<mapWaitDeadline && requestToken==routeRequestToken) {
+                            kotlinx.coroutines.delay(100L)
+                            activeOverviewMap=map
+                        }
+                        activeOverviewMap?.let { activeMap ->
                             val extent=RouteOverviewBoundsCalculator.calculate(bundle.displayPlan.coordinates,null)
                             if(extent!=null) runCatching {
                                 val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
@@ -665,6 +671,20 @@ private fun HamedDriverApp() {
                                 activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
                                 overviewShown=true
                             }
+                        }
+                        if(!overviewShown) {
+                            status=if(arabic) "تعذر عرض نظرة المسار الكاملة على الخريطة" else "Could not display the full-route overview"
+                            if(!bridgeCommandId.isNullOrBlank()) HamedBridgeClient.acknowledgeResult(
+                                bridgeCommandId,false,JSONObject().put("status","failed").put("reason","Map unavailable or route bounds invalid")
+                            )
+                        } else if(autoStartAfterPreview && !bridgeCommandId.isNullOrBlank()) {
+                            HamedBridgeClient.acknowledgePhase(
+                                bridgeCommandId,"overview",true,JSONObject().put("message","Full route overview displayed")
+                            )
+                        }
+                        if(!autoStartAfterPreview && overviewShown && !bridgeCommandId.isNullOrBlank()) {
+                            HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                                .put("status","preview_ready").put("message","Full route overview displayed; navigation not started"))
                         }
                         if(autoStartAfterPreview && overviewShown) {
                             kotlinx.coroutines.delay(4000L)
@@ -850,7 +870,7 @@ private fun HamedDriverApp() {
                     externalNavigationActive=false;workActive=false;orderActive=false;followMe=false
                     requestRoute(destination,force=true,previewOnly=previewOnly,autoStartAfterPreview=autoStartAfterPreview,bridgeCommandId=commandId)
                     status=if(arabic) (if(autoStartAfterPreview) "جارٍ حساب المسار وعرضه كاملاً قبل بدء الملاحة" else "جارٍ تجهيز معاينة المسار") else (if(autoStartAfterPreview) "Calculating route and showing full overview before navigation" else "Preparing route preview")
-                    HamedBridgeClient.acknowledge(commandId,true,if(autoStartAfterPreview) "Route accepted; full overview then automatic navigation are pending" else "Route preview calculation accepted; navigation not started")
+                    HamedBridgeClient.acknowledgeAccepted(commandId,if(autoStartAfterPreview) "Route accepted; full overview then automatic navigation are pending" else "Route preview calculation accepted; navigation not started")
                 } else {
                     HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
                 }
