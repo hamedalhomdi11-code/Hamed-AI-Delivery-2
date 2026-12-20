@@ -179,6 +179,9 @@ class LocationTrackingService : Service() {
             override fun onProviderDisabled(provider: String) {
                 GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "app_health",
                     org.json.JSONObject().put("event", "location_provider_disabled").put("provider", provider))
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "gps_anomaly",
+                    org.json.JSONObject().put("code","gps_provider_disabled").put("severity","critical")
+                        .put("detail","Location provider was disabled by the operating system"))
                 prefs.edit().putString("location_error", "GPS_PROVIDER_DISABLED").apply()
             }
             override fun onProviderEnabled(provider: String) {
