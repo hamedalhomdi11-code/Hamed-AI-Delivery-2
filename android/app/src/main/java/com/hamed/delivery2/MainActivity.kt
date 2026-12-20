@@ -891,6 +891,24 @@ private fun HamedDriverApp() {
                     }
                 }
             }
+            "get_remote_evolution_status" -> {
+                val active=remoteExperience
+                val staged=withContext(Dispatchers.IO) {
+                    val token=bridgeToken
+                    if(token.isNullOrBlank()) null else RemoteExperienceClient.staged(context,token)
+                }
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success")
+                    .put("bridge_connected",HamedBridgeClient.connected)
+                    .put("remote_config_verified",remoteConfigVerified)
+                    .put("active_package_version",active?.version ?: 0)
+                    .put("staged_package_version",staged?.version ?: 0)
+                    .put("experience_active",remoteExperienceActive)
+                    .put("rollback_available",RemoteExperienceClient.hasRollback(context))
+                    .put("declarative_ui_runtime",true)
+                    .put("remote_native_code_install","unsupported_by_design")
+                    .put("package_activation_requires_preview",true))
+            }
             "refresh_remote_experience" -> {
                 val token=bridgeToken
                 if(token.isNullOrBlank()) {
