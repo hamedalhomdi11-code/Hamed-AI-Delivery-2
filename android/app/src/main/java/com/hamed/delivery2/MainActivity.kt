@@ -249,6 +249,7 @@ private fun HamedDriverApp() {
     var workActive by remember { mutableStateOf(prefs.getBoolean("work_active",false)) }
     var orderActive by remember { mutableStateOf(prefs.getBoolean("order_active",false)) }
     var externalNavigationActive by remember { mutableStateOf(false) }
+    var routePreviewActive by remember { mutableStateOf(false) }
     DisposableEffect(workActive,orderActive,externalNavigationActive) {
         val active=workActive || orderActive || externalNavigationActive
         (context as? MainActivity)?.setNavigationScreenAwake(active)
@@ -421,7 +422,7 @@ private fun HamedDriverApp() {
                 var desiredCameraPoint:Pair<Double,Double>?=null
                 var desiredCameraHeading=0f
                 var desiredCameraSpeed=0f
-                if(activeRoute!=null) {
+                if(activeRoute!=null && latestNavigationActive) {
                     val motion=navigationCore.frame(nowElapsed)
                     val distance=motion.distanceAlongM.coerceIn(0.0,activeRoute.distanceMeters)
                     val point=motion.point.lat to motion.point.lon
@@ -577,7 +578,7 @@ private fun HamedDriverApp() {
             }
         }
     }
-    fun requestRoute(destination:RestaurantCluster,force:Boolean=false) {
+    fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
         if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
@@ -597,9 +598,33 @@ private fun HamedDriverApp() {
                 val bundle=RiyadhRoutingProviderV3.buildRoute(
                     loc.toNavigationFixV3(),GeoPointV3(destination.latitude,destination.longitude),english=!arabic,economyMode=prefs.getBoolean("economy_mode",false)
                 )
-                if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
-                    val currentFix=DriverLocation.current ?: loc
-                    val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive || previewOnly)) {
+                    if(previewOnly) {
+                        routePreviewActive=true
+                        externalNavigationActive=false
+                        workActive=false
+                        orderActive=false
+                        followMe=false
+                        navigationFrame=null
+                        routeProgress=null
+                        routeProgressMeters=0f
+                        routeUiDistance=0f
+                        route=bundle.displayPlan
+                        routeIndex=0
+                        spokenInstructionIndex=-1
+                        status=if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
+                        map?.let { activeMap ->
+                            val extent=RouteOverviewBoundsCalculator.calculate(bundle.displayPlan.coordinates,null)
+                            if(extent!=null) runCatching {
+                                val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                                    .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
+                                activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                            }
+                        }
+                    } else {
+                        routePreviewActive=false
+                        val currentFix=DriverLocation.current ?: loc
+                        val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
                     GpsBlackBox.recordNavigationEvent(context, "route_changed", JSONObject()
                         .put("provider", bundle.roadRoute.provider).put("reason", if(keepExistingMapState) "same_destination_recalculation" else "new_destination")
                         .put("distance_m", bundle.roadRoute.distanceM)
@@ -626,6 +651,7 @@ private fun HamedDriverApp() {
                         if(bundle.alternatives.isNotEmpty()) "تم حساب المسار عبر محرك V3 · بدائل: ${bundle.alternatives.size}" else "تم حساب المسار عبر محرك V3"
                     } else {
                         if(bundle.alternatives.isNotEmpty()) "V3 route calculated · alternatives: ${bundle.alternatives.size}" else "V3 route calculated"
+                    }
                     }
                 }
             } catch(e:Exception) {
@@ -654,10 +680,12 @@ private fun HamedDriverApp() {
                     val label=payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination")
                     val destination=RestaurantCluster("chatgpt-$commandId",lat,lon,emptyList(),0.0,label,0.0,if(arabic) "وجهة خارجية" else "External destination")
                     routeRequestToken+=1;busy=false;target=destination;targetArrivalAt=0L
-                    externalNavigationActive=true;workActive=false;orderActive=false;followMe=true
-                    requestRoute(destination,force=true)
-                    status=if(arabic) "تم استلام وجهة ChatGPT وحساب المسار" else "ChatGPT destination received; calculating route"
-                    HamedBridgeClient.acknowledge(commandId,true,"Route request accepted")
+                    val previewOnly=action=="route_preview"
+                    routePreviewActive=previewOnly
+                    externalNavigationActive=!previewOnly;workActive=false;orderActive=false;followMe=!previewOnly
+                    requestRoute(destination,force=true,previewOnly=previewOnly)
+                    status=if(arabic) (if(previewOnly) "جارٍ تجهيز معاينة المسار" else "تم استلام وجهة ChatGPT وحساب المسار") else (if(previewOnly) "Preparing route preview" else "ChatGPT destination received; calculating route")
+                    HamedBridgeClient.acknowledge(commandId,true,if(previewOnly) "Route preview calculation accepted; navigation not started" else "Navigation route request accepted")
                 } else {
                     HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
                 }
@@ -978,8 +1006,8 @@ private fun HamedDriverApp() {
                     }
                     LaunchedEffect(clusters,map,DriverLocation.current,orderActive,workActive) { map?.let { updateClusterSource(it,if(orderActive || !workActive) emptyList() else clusters,DriverLocation.current,3000.0) } }
                     LaunchedEffect(target,map) { map?.let { updateDestinationSource(it,target) } }
-                    LaunchedEffect(route,map,routeGeometryFrame,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeStatic=false) else clearRouteSources(m) } }
-                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
+                    LaunchedEffect(route,map,routeGeometryFrame,orderActive,workActive,externalNavigationActive,routePreviewActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive || routePreviewActive)) updateRouteSources(m,route!!,if(routePreviewActive) 0.0 else predictedDisplayDistance,target,routeMotionPath,includeStatic=false) else clearRouteSources(m) } }
+                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive,routePreviewActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive || routePreviewActive)) updateRouteSources(m,route!!,if(routePreviewActive) 0.0 else predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) else clearRouteSources(m) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
                         GlowButton("eco",if(arabic) (if(economyMode) "إيقاف وضع التوفير" else "وضع توفير الموارد") else (if(economyMode) "Disable economy mode" else "Economy mode")) {
@@ -1059,6 +1087,17 @@ private fun HamedDriverApp() {
                                     }
                                 },modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) {
                                     Text(if(arabic) "ابدأ الملاحة" else "Start navigation")
+                                }
+                            }
+                        }
+                        else if(routePreviewActive && route!=null && target!=null) Surface(color=Deep.copy(alpha=.97f),shape=RoundedCornerShape(18.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.7f)),shadowElevation=10.dp) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                                Text(if(arabic) "معاينة المسار" else "Route preview",color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                                Text(target!!.label,color=White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                                Text("${formatDistance(route!!.distanceMeters)} · ${formatDistance(route!!.durationSeconds.toDouble())}",color=Soft,fontSize=10.sp)
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Button(onClick={ routePreviewActive=false;externalNavigationActive=true;followMe=true;requestRoute(target!!,force=true) },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
+                                    OutlinedButton(onClick={ routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) };status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled" },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
                                 }
                             }
                         }
