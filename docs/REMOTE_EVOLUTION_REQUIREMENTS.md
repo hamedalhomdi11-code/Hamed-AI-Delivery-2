@@ -267,3 +267,73 @@ Help the user improve completed deliveries per working hour through better posit
 - **Can be achieved without a new APK only if:** an already-installed, compatible timer module/API exists and can be enabled through a documented signed remote capability. The inspected source contains no such module/API. This condition is not met.
 - **Concrete path forward:** one signed Android host update is required to add the timer capability and its safe command handler; update the bridge allowlist/API; add persistent timer state and lifecycle handling on Android; send correlated started/running/expired/cancelled acknowledgements; and expose an authenticated assistant command. After that compatible host is installed, future timer starts, duration changes within policy, and supported timer workflows can be controlled remotely without another APK. The broader promise of adding arbitrary new UI/features still requires the separately specified sandboxed remote runtime and must not be represented as already implemented.
 - **Status:** source audit completed. No source code or deployed service was changed in this audit; no timer was started; no APK was built or installed. A one-time compatible Android update is required for this timer capability under the current architecture.
+
+## Ninth mandatory requirement — unrestricted product evolution and complete remote extensibility (2026-12-20)
+
+**This section clarifies and expands the original promise. It is not limited to the examples listed below. The scope is intentionally open-ended.**
+
+The user's requirement is that Hamed AI Delivery 2 must become a remotely evolvable application platform: after installing a compatible host once, the product team/authorized assistant must be able to add, extend, modify, reorganize, replace, enable, disable, and roll back the app's supported product experience remotely, without requiring a new APK for every ordinary feature, UI, workflow, or business-logic change.
+
+### Open-ended scope — examples, not a closed list
+
+The remote evolution system must be designed to support, as far as the installed host's secure runtime and Android platform boundaries permit:
+
+- **New features and capabilities:** introduce entirely new user-facing and background product capabilities that did not previously exist in the installed experience.
+- **New functions and behaviors:** add new operations, actions, processing steps, validations, automation, calculations, and decision-making behavior.
+- **New properties and enhancements:** extend existing features with additional options, fields, modes, states, and capabilities.
+- **New buttons, controls, icons, menus, cards, widgets, and interactive components:** create them remotely, configure their behavior, connect them to new supported actions, move or remove them, and change their appearance.
+- **New screens, pages, sections, tabs, navigation branches, sub-branches, routes, flows, and modules:** add, remove, rename, reorder, nest, and connect them remotely.
+- **Complete UI redesign or replacement:** replace the app's current visual design and interaction model with a substantially different design, including layout, typography, colors, themes, map overlays, screen composition, navigation, menus, and responsive behavior.
+- **Complete in-app experience replacement:** deliver a substantially new product experience inside the installed host, not merely rearrange the existing screens.
+- **Workflow and process evolution:** create new workflows; add, remove, reorder, branch, merge, pause, resume, and conditionally execute workflow steps.
+- **Business rules and algorithms:** remotely add or change selection/ranking logic, routing policies, timers, eligibility rules, prioritization, learning behavior, calculations, and other supported decision logic.
+- **Background and scheduled capabilities:** add supported timers, schedulers, triggers, event handlers, notifications, periodic jobs, and expiry actions.
+- **Data and integration extensions:** add supported data models, fields, sources, APIs, connectors, import/export flows, and integrations through permissioned adapters.
+- **Administration and configuration:** add new settings, configuration pages, feature flags, roles, policies, and operational controls.
+- **Localization and accessibility:** add languages, translations, accessibility behavior, and region-specific presentation/flows.
+- **Diagnostics and observability:** add new health checks, logs, telemetry types, reports, and user-consented diagnostics.
+- **Future capabilities not yet imagined:** the architecture must not be hard-coded to the examples above or to today's four remote workflow actions. It must provide a versioned extension mechanism and capability registry through which new compatible modules and UI/workflow definitions can be introduced over time.
+
+These are examples of the intended breadth, not an exhaustive checklist or a limitation on future requests. The governing requirement is that ordinary supported product evolution must be remotely deliverable through the host platform.
+
+### Required platform architecture
+
+1. Establish a stable, secure Android host/container with a versioned remote application-experience runtime.
+2. Support remotely delivered declarative UI/screen/navigation definitions and a component registry that can grow with compatible components.
+3. Support sandboxed, signed, versioned feature/logic modules with explicit APIs, capability declarations, resource limits, and strict isolation. Do not use arbitrary unrestricted remote code execution.
+4. Provide typed extension points for workflows, event triggers, background tasks, timers, scheduled actions, data models, integrations, and business rules.
+5. Provide a capability registry/API describing what the installed host can execute, the schema, permissions, risk level, compatibility, and current support status for every capability.
+6. Keep native Android capabilities behind narrow, permission-checked host APIs. A remote module may use only capabilities explicitly exposed to it.
+7. Support dependency/version resolution, compatibility checks, signed manifests, integrity verification, staged rollout, preview/test mode, atomic activation where feasible, health checks, audit history, version pinning, rollback, and last-known-good recovery.
+8. Allow remote UI and feature packages to be independently versioned and released. A UI redesign must not require an unrelated native rebuild if it uses existing host capabilities.
+9. Provide safe extension lifecycle management: install/download, validate, preview, activate, pause, disable, update, uninstall, and roll back modules remotely.
+10. Support offline continuity: retain the last-known-good experience and required assets locally, and recover safely after interrupted downloads, network loss, backend outage, or a failing extension.
+11. Provide clear user-visible change summaries and approval gates. Safe, reversible, low-impact changes may be applied automatically under the user's autonomy policy; sensitive actions, new permissions, security-boundary changes, external side effects, and high-impact changes require explicit approval.
+12. Preserve auditability: who/what requested a change, package/version/hash, validation results, approvals, activation time, affected capabilities, and rollback history.
+
+### Important Android security boundary
+
+The promise means remote evolution of the **application experience and supported functionality inside the installed host**. It does not authorize bypassing Android security. A change requiring new native executable code outside the approved sandbox, new privileged permissions, package identity/signing changes, or OS-level capabilities unavailable to the installed host may require a signed Android update and any required user/OS approval. The engineering goal is to minimize such cases by designing a sufficiently extensible host, not to claim that every conceivable native/platform change can be installed silently.
+
+### Acceptance tests — prove the open-ended requirement
+
+Do not mark this requirement complete based on a config flag, a mock screen, a backend-only change, or a successful download. Demonstrate on a physical paired device, without reinstalling the APK between each test:
+
+1. Add a brand-new screen and navigation branch; verify it appears and works.
+2. Add a new button and interactive component connected to a newly introduced supported feature module; verify end-to-end behavior.
+3. Add a new feature/capability that was not exposed in the previous UI; verify activation and operation.
+4. Add a new workflow with conditional branches, an event trigger, and a scheduled/timer action; verify lifecycle and acknowledgements.
+5. Replace the complete app UI/interaction experience with a substantially different remotely delivered experience; verify the installed app loads it.
+6. Change a business rule/algorithm remotely and verify deterministic, auditable behavior changes.
+7. Add a supported data field/integration or module dependency and verify schema compatibility and access controls.
+8. Roll back each changed experience/module to a known-good version without reinstalling the APK.
+9. Inject invalid signatures, incompatible schemas, missing dependencies, resource-limit violations, crashes, interrupted downloads, and backend outages; verify rejection or automatic recovery.
+10. Verify that sensitive capabilities and new Android permissions cannot be silently granted by a remote package.
+11. Verify the capability registry accurately distinguishes supported, unsupported, permission-required, and native-update-required capabilities.
+12. Repeat with future extension types to prove the architecture is extensible rather than hard-coded to the initial examples.
+
+### Current status and no false claims
+
+This is a **mandatory target requirement, not a statement of current capability**. The inspected Build 58 implementation has a limited declarative Remote Config and a small precompiled action allowlist; it does not yet provide the general sandboxed feature/module runtime or complete remote UI replacement described above. Recording this requirement does not implement it. Do not claim the target has been achieved until the acceptance tests pass on the physical device.
+
+**User's explicit clarification:** all additions and changes are intended to be remote — new additions, features, functions, properties, capabilities, buttons, icons, screens, pages, branches, modules, workflows, algorithms, integrations, and complete interface/experience replacement. The examples are deliberately non-exhaustive. The requirement is open-ended: future additions must also be supported by the extensible architecture, within the Android security boundary described above.
