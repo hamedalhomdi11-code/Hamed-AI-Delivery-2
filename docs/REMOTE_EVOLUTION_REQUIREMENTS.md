@@ -598,3 +598,14 @@ The current remote experience is a signed declarative UI package rendered by the
 ### Current status
 
 Phase-2 source changes and the cited Android CI run are confirmed. The screenshot work is intentionally excluded by the user's instruction. Production gateway deployment, paired-phone end-to-end acceptance, final release signing, and final APK delivery remain open; therefore the promise file is not yet complete.
+
+
+### Release packaging gap found during final-gate inspection — 2026-12-20
+
+- **Expected:** a release APK can be built and verified as the final user deliverable.
+- **Actual:** the current `android/app/build.gradle.kts` defines a release build type but no release signing configuration. The Android Actions workflow runs only `testDebugUnitTest assembleDebug`, verifies debug APKs, and uploads an artifact named `hamed-ai-delivery-2-debug-apk`. The latest successful artifact is therefore a debug/test APK, not a release-signed APK.
+- **Affected component:** Android Gradle release configuration / GitHub Actions packaging.
+- **Evidence-based cause:** no release signing configuration or release-build step is present in the inspected source/workflow. Whether a suitable signing key is configured elsewhere is not established; do not inspect or expose secret values.
+- **Required fix:** establish an authorized release-signing method without committing keystore material or passwords; add a release build and verification workflow that fails closed when signing inputs are absent; verify package ID, version, signing certificate fingerprint, APK signature, and embedded Riyadh DB; upload only the final APK artifact.
+- **Acceptance test:** CI produces the release APK from the reviewed candidate, verifies its signature and database, and publishes the APK artifact. No debug APK may be presented as final.
+- **Status:** gap documented; no release-signed APK produced or delivered.
