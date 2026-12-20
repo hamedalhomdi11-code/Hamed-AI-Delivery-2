@@ -107,7 +107,7 @@ The Build 57 candidate contains Navigation Core V3 and frame-clock camera smooth
 ### Phase 3 — Detection, replay and reports
 - Add anomaly detectors and pre/post-event incident bundles.
 - Build map timeline/replay, health dashboard and safe diagnostic tests.
-- Generate evidence-backed probable-cause reports and reversible repair proposals.
+- Generate evidence-backed probable-cause reports and reversible repair proposals. Build 58 includes a conservative allowlisted GPS advisor; broader route/network root-cause reports remain open.
 
 ### Phase 4 — Remote-managed runtime
 - Specify package manifest, module schema, capability API, signing, compatibility, staging, atomic activation, rollback and offline behavior.
@@ -148,16 +148,16 @@ This section distinguishes code present on the integration branch from verified 
 | Workstream | Current implementation state | Remaining gate |
 |---|---|---|
 | Build 57 + ChatGPT bridge | Bridge pairing, WebSocket, heartbeat and app command handler restored; `fit_route` added as camera-only overview. | Merge conflict reconciliation, CI on final integrated head, device/Render command round-trip. |
-| GPS Black Box | AES-GCM AndroidKeyStore encryption, bounded local file, schema version, monotonic sequence/time, raw fixes, precise filter decisions, filtered fixes, read/decrypt API, pause/reset UI. | Device test for key persistence, retention under sustained logging, storage failure behavior and export policy. |
+| GPS Black Box | AES-GCM AndroidKeyStore encryption, user-configurable 1–8 MB local ring buffer, bounded writer queue with drop counter, schema version, monotonic sequence/time, raw fixes, precise filter decisions, filtered fixes, read/decrypt API, pause/reset UI. | Device test for key persistence, retention under sustained logging, storage failure behavior and export policy. |
 | Diagnostic events | Route changes with sampled geometry, navigation matches, bridge command names, camera poses, provider/runtime health. | Add missing event correlation and verify replay completeness on real sessions. |
-| Map session replay | MapLibre replay line and cursor with a timeline scrubber using recorded matched positions. | Validate long sessions, gaps, app restarts and route changes; add synchronized raw-vs-filtered comparison. |
+| Map session replay | MapLibre replay line and cursor with a timeline scrubber for raw, filtered and road-matched GPS tracks. | Validate long sessions, gaps, app restarts and route changes; add synchronized raw-vs-filtered comparison. |
 | GPS anomaly detection | Deterministic warnings for repeated rejects, impossible jumps, mock/invalid fixes and degraded accuracy; unit tests added. | Tune thresholds with real Riyadh GPS traces; add navigation-provider and route topology anomaly rules. |
 | Wrong-carriageway prevention | V3 route matcher has heading/continuity penalties; OSRM candidate selection now scores reliable origin heading and snapped start; origin bearing tolerance tightened. | Not a guarantee. Requires field tests on divided roads and a routing provider/road graph with reliable turn restrictions. |
 | Cluster ranking | Mapped restaurant/brand evidence balanced with a clearly labelled distance-derived urban ETA. No live demand is claimed. | Road-network travel time/complexity and genuine opportunity data remain unavailable; do not present predictions as live orders. |
 | Local learning | Bounded per-cluster aggregate counters, small score adjustment, user pause/reset controls, and remote feature disable. | Validate with usage; provide a stronger explanation/consent screen before collecting broader outcomes. |
 | Remote configuration | Render endpoint serves versioned declarative JSON signed with HMAC derived from the existing device token; Android verifies signature and compatibility, caches safely and falls back offline. | Test live device fetch and signature rejection; remote UI/workflow module runtime, staged activation and rollback are not yet implemented. No remote native code execution. |
-| Resource economy | User toggle reduces GPS and compass sampling; offline map download is Wi-Fi-only; diagnostics storage is bounded. | Battery/data measurements on target handset and offline route behavior. |
-| Voice | Existing Arabic/English TTS navigation guidance remains. | Voice input/command recognition is not implemented; it requires an explicit microphone permission decision. |
+| Resource economy | User toggle reduces GPS and compass sampling; screen-awake is limited to active work/navigation; offline map download is Wi-Fi-only; diagnostics storage is user-bounded. | Battery/data measurements on target handset and offline route behavior. |
+| Voice | Existing Arabic/English TTS navigation guidance remains. | Voice input/command recognition is not implemented; it requires explicit microphone-permission approval. |
 | Release | CI run 91 and run 109 passed on earlier branch heads; later run 118 was queued at last check. | CI on the final integrated head, secure release signing, dependency/security review, real-device and road tests. |
 
 ### Current hard limits
