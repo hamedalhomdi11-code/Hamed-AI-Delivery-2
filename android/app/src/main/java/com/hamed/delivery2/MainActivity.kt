@@ -2520,13 +2520,14 @@ private fun RemoteRuntimeMapSlot(
     location: Location?,
     clusters: List<RestaurantCluster>,
     route: RoutePlan?,
-    dark: Boolean
+    dark: Boolean,
+    zoom: Double
 ) {
     val context=LocalContext.current
     val mapView=remember { MapView(context).apply { onCreate(Bundle()) } }
     AndroidView(factory={ mapView },modifier=Modifier.fillMaxSize(),update={})
     DisposableMapLifecycle(mapView)
-    LaunchedEffect(mapView,dark,location?.latitude,location?.longitude,clusters,route) {
+    LaunchedEffect(mapView,dark,location?.latitude,location?.longitude,clusters,route,zoom) {
         mapView.getMapAsync { remoteMap ->
             remoteMap.setStyle(
                 Style.Builder().fromUri(if(dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty")
@@ -2537,7 +2538,7 @@ private fun RemoteRuntimeMapSlot(
                 updateDestinationSource(remoteMap,null)
                 if(route!=null) updateRouteSources(remoteMap,route,0.0,includeProgress=false)
                 val center=location?.let { LatLng(it.latitude,it.longitude) } ?: LatLng(24.7136,46.6753)
-                remoteMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(center,if(location!=null) 13.8 else 11.5))
+                remoteMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(center,zoom.coerceIn(3.0,20.5)))
             }
         }
     }
