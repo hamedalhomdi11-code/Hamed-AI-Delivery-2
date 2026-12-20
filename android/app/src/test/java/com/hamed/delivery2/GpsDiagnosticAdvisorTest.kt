@@ -20,6 +20,12 @@ class GpsDiagnosticAdvisorTest {
         assertTrue(advice.action.contains("before rerouting"))
     }
 
+    @Test fun routeFailureAdvicePreservesCurrentRoute() {
+        val advice=GpsDiagnosticAdvisor.advice("route_calculation_failed")!!
+        assertTrue(advice.action.contains("Keep the current route"))
+        assertTrue(advice.reversible)
+    }
+
     @Test fun unknownDiagnosticHasNoInventedAdvice() {
         assertEquals(null, GpsDiagnosticAdvisor.advice("unknown_event"))
     }
