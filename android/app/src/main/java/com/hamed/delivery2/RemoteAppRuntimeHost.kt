@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -40,7 +43,7 @@ import org.json.JSONObject
 fun RemoteAppRuntimeHost(
     packageData: RemoteAppRuntime.ScreenPackage,
     onCapability: (String, JSONObject) -> Boolean,
-    mapContent: @Composable () -> Unit,
+    mapContent: @Composable (JSONObject) -> Unit,
     hotspotContent: @Composable () -> Unit,
     onClose: () -> Unit,
     isStaged: Boolean = false,
@@ -101,7 +104,7 @@ fun RemoteAppRuntimeHost(
 @Composable
 private fun RemoteRuntimeNode(
     node: RemoteAppRuntime.UiNode,
-    mapContent: @Composable () -> Unit,
+    mapContent: @Composable (JSONObject) -> Unit,
     hotspotContent: @Composable () -> Unit,
     onWorkflow: (String) -> Unit
 ) {
@@ -124,7 +127,8 @@ private fun RemoteRuntimeNode(
         }
         RemoteAppRuntime.NodeType.CARD -> Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(props.optInt("corner_radius", 18).coerceIn(0, 40).dp)
+            shape = RoundedCornerShape(props.optInt("corner_radius", 18).coerceIn(0, 40).dp),
+            colors = CardDefaults.cardColors(containerColor = remoteRuntimeColor(props.optString("background"), MaterialTheme.colorScheme.surface))
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(padding),
@@ -136,7 +140,8 @@ private fun RemoteRuntimeNode(
         RemoteAppRuntime.NodeType.TEXT -> Text(
             text = node.text.orEmpty(),
             modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyLarge
+            fontSize = props.optDouble("text_size", 16.0).coerceIn(8.0, 48.0).sp,
+            color = remoteRuntimeColor(props.optString("text_color"), MaterialTheme.colorScheme.onSurface)
         )
         RemoteAppRuntime.NodeType.BUTTON -> Button(
             onClick = { node.action?.let(onWorkflow) },
@@ -146,12 +151,33 @@ private fun RemoteRuntimeNode(
             modifier = Modifier.fillMaxWidth().height(
                 props.optInt("map_height", 240).coerceIn(120, 720).dp
             )
-        ) { mapContent() }
+        ) { mapContent(props) }
         RemoteAppRuntime.NodeType.CLUSTER_LIST -> Box(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
         ) { hotspotContent() }
         RemoteAppRuntime.NodeType.SPACER -> Spacer(
             modifier = Modifier.fillMaxWidth().height(props.optInt("height", 12).coerceIn(0, 240).dp)
         )
+        RemoteAppRuntime.NodeType.BADGE -> Surface(
+            shape = RoundedCornerShape(50),
+            color = when (props.optString("tone")) {
+                "positive" -> MaterialTheme.colorScheme.tertiaryContainer
+                "warning" -> MaterialTheme.colorScheme.errorContainer
+                "muted" -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
+        ) { Text(node.text.orEmpty(), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp) }
+        RemoteAppRuntime.NodeType.METRIC -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(node.text.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(props.optString("value", "—"), fontSize = 22.sp, color = remoteRuntimeColor(props.optString("text_color"), MaterialTheme.colorScheme.onSurface))
+        }
+        RemoteAppRuntime.NodeType.PROGRESS -> LinearProgressIndicator(
+            progress = { props.optDouble("value", 0.0).coerceIn(0.0, 1.0).toFloat() },
+            modifier = Modifier.fillMaxWidth()
+        )
+        RemoteAppRuntime.NodeType.DIVIDER -> HorizontalDivider()
     }
 }
+ 
+private fun remoteRuntimeColor(raw: String?, fallback: Color): Color =
+    runCatching { Color(android.graphics.Color.parseColor(raw)) }.getOrDefault(fallback)
