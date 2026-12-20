@@ -1031,24 +1031,38 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
                 } else scope.launch {
                     var candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
-                    if(candidate==null) {
+                    var runtimeCandidate=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    if(candidate==null || runtimeCandidate==null) {
                         withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                        withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
                         candidate=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                        runtimeCandidate=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
                     }
+                    val activatedRuntime=if(runtimeCandidate!=null) withContext(Dispatchers.IO) {
+                        RemoteAppRuntimeClient.activateStaged(context,token)
+                    } else null
                     val activated=if(candidate!=null) withContext(Dispatchers.IO) {
                         RemoteExperienceClient.activateStaged(context,token)
                     } else null
-                    if(activated!=null) {
+                    if(activated!=null && activatedRuntime!=null) {
                         remoteExperience=activated
+                        remoteRuntimeExperience=activatedRuntime
                         stagedRemoteExperience=null
+                        stagedRemoteRuntimeExperience=null
                         remoteExperienceActive=activated.replaceHome
                         showRemoteExperiencePreview=false
                         HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
                             .put("status","activated").put("package_version",activated.version)
+                            .put("runtime_package_version",activatedRuntime.version)
                             .put("replaces_home",activated.replaceHome)
-                            .put("rollback_available",RemoteExperienceClient.hasRollback(context)))
-                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
-                        .put("status","activation_failed_or_no_staged_package"))
+                            .put("rollback_available",RemoteExperienceClient.hasRollback(context))
+                            .put("runtime_rollback_available",RemoteAppRuntimeClient.hasRollback(context)))
+                    } else {
+                        if(activated!=null) withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                        if(activatedRuntime!=null) withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","activation_failed_or_runtime_package_missing"))
+                    }
                 }
             }
             "rollback_remote_experience" -> {
