@@ -369,3 +369,243 @@ This is a **mandatory target requirement, not a statement of current capability*
 - **Acknowledgement and safety requirements:** distinguish command accepted, route calculated, overview displayed, and navigation started; do not report navigation started until the phone actually enters the active-navigation state. Keep the existing user-directed route request semantics and do not silently start a different destination.
 - **Acceptance test:** send a destination while the map is zoomed in. Verify the phone calculates the route, automatically zooms out to show the entire route, holds that overview for the configured few seconds, and then smoothly switches into navigation-follow mode with the arrow correctly aligned. Verify no manual `fit_route` command is needed; test route-calculation failure, rapid second destination, stop/cancel during preview, app backgrounding, and ordinary off-route rerouting.
 - **Status:** capability gap documented from source inspection; no code change, APK build, or on-device implementation has been performed as part of this entry.
+
+
+## Implementation progress — 2026-12-20 (promise-runtime phase 1)
+
+This is an implementation record, not a completion claim.
+
+### Android host changes committed on `feature/promise-runtime-phase1`
+
+- Added a versioned declarative remote-experience model with bounded screen/component counts, depth and text limits, unique identifiers, navigation-target validation, and a strict host-capability allowlist. Arbitrary downloaded code, reflection, arbitrary URLs, and remote permission grants are not supported.
+- Added a signed remote package client using the paired device token and the existing HMAC-SHA256 verification primitive. It validates host compatibility and rejects version rollback; it keeps the prior known-good package for local recovery.
+- Added a Compose renderer for remote screens, rows, columns, cards, text, buttons, navigation, and back navigation. The installed host can render a remote experience without replacing its Android package.
+- Integrated remote package polling and an entry point in the installed app.
+- Added structured device command results for precise location (requires fine-location permission and a fresh fix), device local time/time zone, and basic diagnostics (app version, network type, battery percentage, GPS/bridge state).
+- Added remote zoom-in/zoom-out command handlers, with bounded zoom and no route geometry changes.
+- Updated `draw_route` to request a full-route overview, hold it briefly, then enter navigation-follow mode; `route_preview` remains preview-only. Route payload parsing now prefers `name` and retains `label` as a compatibility fallback.
+- Added deterministic unit tests for remote package model validation and capability allowlisting.
+
+### Android verification evidence
+
+- GitHub Actions run `50654932279`, commit `1c62fdb6cd14156f5cc396364ab521b22ba9def9`: **success**. Kotlin unit tests passed; Android debug APKs were built; package/signature checks and the embedded Riyadh database checks passed.
+- That successful run predates the final two small commits `15861814` and `0ba175e1`; their CI runs were still in progress when this record was written. Do not treat the earlier successful run as verification of those later commits.
+- No APK from this phase has been installed or tested on the user's physical phone. No production release or merge to `main` is claimed.
+
+### Backend changes committed on `hamed-maps-gateway:feature/remote-experience-api`
+
+- Added `GET /v1/experience`, authenticated with the paired device token and returning an HMAC-SHA256-signed declarative package.
+- Added `GET /v1/capability-registry` and expanded the command allowlist for device location, local time, diagnostics, and map zoom.
+- Added a sample versioned `experience.json` and API documentation.
+- Added backend CI. Run `50655042404` completed successfully, including Python compilation and four API unit tests.
+- These backend changes are on a feature branch only; the Render production service is still configured to deploy from `hamed-ai-delivery2-chatgpt-bridge`. The new endpoint has **not** been deployed to Render or verified against a physical paired phone.
+
+### Still required by the promise file — not implemented or not verified
+
+- Secure screenshot capture/upload/retrieval with explicit consent, privacy indicator, retention/deletion controls, and an assistant-inspectable private artifact path.
+- A connected assistant tool path that can invoke the bridge API and retrieve structured command results without exposing secrets. The API implementation alone is not proof that ChatGPT can call it.
+- A general extensible workflow/event/timer engine; current remote actions still invoke precompiled host capabilities.
+- A true sandboxed signed feature-module runtime with dependency/resource enforcement and module lifecycle management. The declarative UI renderer is not arbitrary feature-code delivery.
+- Staged preview/approval for high-impact experience replacements, atomic activation, health checks, audit trail, rollback tests, offline recovery tests, and module compatibility tests.
+- Physical-device end-to-end tests for GPS, time, diagnostics, screenshot consent, route overview timing, automatic navigation transition, remote zoom, command acknowledgements, network loss, and permission denial.
+- Complete failure-ledger coverage and evidence-based field testing for courier hotspot recommendations.
+
+### Engineering failure ledger — 2026-12-20
+
+#### Failure 1 — JVM unit tests used Android JSON stubs
+
+- **Requested outcome:** validate remote experience package safety through JVM unit tests.
+- **Expected:** malformed/unsupported package data is rejected by the policy tests.
+- **Actual:** the first test implementation constructed Android `org.json.JSONObject` values in local JVM tests; Android stub methods threw `RuntimeException`, causing four new tests to fail in run `50654531603`.
+- **Affected component:** Android unit tests / remote-experience policy.
+- **Cause:** Android framework JSON stubs are not a suitable pure-JVM test implementation.
+- **Fix:** moved the policy invariants into a pure data-model validator shared by the JSON parser and JVM tests; tests now construct Kotlin model objects.
+- **Verification:** a subsequent Android CI run `50654932279` passed. Later commits still require their own CI verification.
+
+#### Failure 2 — unnecessary JSON test dependency hit Maven Central rate limiting
+
+- **Requested outcome:** provide a real JSON implementation to the JVM tests.
+- **Expected:** Gradle resolves the additional test dependency.
+- **Actual:** Maven Central returned HTTP 429 while resolving `org.json:json:20240303` in run `50654565704`.
+- **Affected component:** Android CI dependency resolution.
+- **Cause:** external Maven Central rate limiting; not an Android source compilation error.
+- **Fix:** removed the additional dependency and replaced those tests with pure Kotlin model tests.
+- **Verification:** run `50654932279` passed after removal; later commits still require their own CI verification.
+
+
+## Implementation progress update — 2026-12-20 (phase 1 continuation)
+
+### Additional Android work
+
+- New remote packages are now staged for preview rather than immediately replacing the home experience. A full-home replacement exposes an explicit in-app activation control; previously activated experiences remain active across restart.
+- Added a bounded local audit history for package staging, activation, and rollback, recording version, timestamp, and SHA-256 package digest.
+- Added remote start/stop controls for the existing five-minute hotspot wait timer. Start is rejected unless work mode is active, automatic hotspot mode is on, a target exists, and no delivery order is active. The existing five-minute expiry and 15-minute exclusion behavior remains the source of truth.
+- Added a map-ready wait (up to five seconds) before route overview fitting, and explicit route-preview completion after the full overview is requested. A failed overview now returns a failed result rather than claiming the route is ready.
+- Added multi-phase acknowledgement support in the Android bridge client: accepted, overview, completed, or failed. The app now reports the route overview separately from actual navigation start.
+
+### Additional backend deployment
+
+- Backend PR #1 was merged into the Render service branch as commit `2bac7447fbf4f91b25b7300e463befbce3839871`.
+- Render deployment `dep-dck0r3nf3r2c7395rsag` for service `hamed-ai-delivery2-chatgpt-bridge` reached status **live**.
+- The deployed service now contains the signed `/v1/experience` endpoint, capability registry, and command allowlist for the first remote actions.
+- This deployment does not prove that a physical Android device has fetched or rendered the package. That still requires the matching Android build and a paired-phone test.
+
+### Current acknowledgement backend follow-up
+
+- A second isolated backend branch, `feature/command-ack-phases`, now records `queued → accepted → overview → completed` (or `failed`) and retains bounded acknowledgement history.
+- This backend follow-up is not merged or deployed yet. Until it is deployed, the live backend may still interpret an initial accepted acknowledgement as completed; do not rely on the new phase distinction in production yet.
+
+### Android CI failures found and corrected
+
+#### Failure 3 — remote preview call site and composable signature were temporarily out of sync
+
+- **Actual:** run `50655225628` failed Kotlin compilation because MainActivity passed `isStaged` and `onActivate` before the updated Compose host signature had reached the branch head.
+- **Cause:** sequential file commits exposed an intermediate inconsistent branch snapshot to CI.
+- **Fix:** updated the Compose host signature and activation control in `RemoteExperienceUi.kt`.
+- **Verification:** a later build at commit `72913023` completed successfully; later commits still need their own CI verification.
+
+#### Failure 4 — staged activation function omitted an explicit return
+
+- **Actual:** run `50655229025` failed Kotlin compilation with `RemoteExperienceClient.kt:99 Missing return statement`.
+- **Cause:** a block-bodied Kotlin function returned a value expression without the required explicit `return`.
+- **Fix:** added the explicit return and then added audit recording for stage/activate/rollback.
+- **Verification:** run `50655412901` for commit `72913023` succeeded. The later audit and acknowledgement commits are still being verified.
+
+#### Failure 5 — repeated CI runs continued to hit the staged activation return error
+
+- **Actual:** runs `50655307061`, `50655311592`, and `50655371235` all failed Kotlin compilation at `RemoteExperienceClient.kt:99` with the same `Missing return statement` error. These were repeated manifestations of Failure 4, not timer-specific defects.
+- **Cause:** the explicit-return fix had not yet reached the source snapshot used by those runs.
+- **Fix:** commit `72913023` added the explicit return. The timer action code was subsequently compiled and its policy tests passed in run `50655567321`.
+- **Verification:** run `50655412901` passed after the return fix; run `50655567321` passed the timer policy changes. Later acknowledgement/route changes still require CI.
+
+### Remaining limitations
+
+- The remote renderer supports a bounded set of declarative components and precompiled host capabilities. It is **not** a general sandboxed native feature-module runtime and cannot deliver arbitrary executable feature code.
+- The local audit log is bounded and device-local; it is not yet uploaded to a central tamper-evident audit store.
+- The current timer command reuses the existing five-minute hotspot timer and its existing exclusion behavior. A general event-driven workflow scheduler with arbitrary branches/triggers is still not implemented.
+- Screenshot capture/upload/retrieval and the assistant-readable private artifact path remain unimplemented.
+- The capability registry and existing GitHub Actions relay are deployed. The relay provides an assistant-readable command/result path, but it still requires physical Build 59 end-to-end verification.
+- No physical phone end-to-end acceptance test has yet been run for the new remote package, timer, precise location, diagnostics, zoom, route overview, or phased acknowledgements.
+
+
+## Implementation progress update — assistant relay, rollback health, and route cancellation
+
+### Assistant-readable device command path verified in repository
+
+- The existing `hamed-maps-gateway` branch `chatgpt-relay` contains `.github/workflows/hamed-device-relay.yml`.
+- That workflow uses the repository secret `CHATGPT_API_TOKEN` (the secret value is not read or exposed), posts `bridge-command.json` to the Render `/v1/commands` endpoint, polls `/v1/commands/{id}`, and prints the final structured result as `DEVICE_ACK` in GitHub Actions logs.
+- This is an assistant-readable command/result path through the connected GitHub workflow tools; a separate direct Render HTTP connector is not required for the existing relay workflow.
+- The relay polls until `completed` or `failed`, so the newly deployed accepted/overview/completed phases remain pending until a terminal acknowledgement.
+- The relay path has not yet been exercised against the new Build 59 Android code on the physical phone. It can be used for location, time, diagnostics, timer, zoom, rollback, and route commands after the matching APK is installed and paired.
+
+### Additional safety and lifecycle work on the Android branch
+
+- Full-home remote UI activation now has a health gate. The host waits for a successful initial render before marking activation healthy; if the app restarts while activation is still unconfirmed, it restores the previous known-good package, or falls back to the built-in app if no prior package exists.
+- The user can restore the previous known-good package from the active remote UI, and the paired bridge can request the same safe rollback.
+- Remote UI now supports additional safe layout components: badges, metrics, progress bars, dividers, and bounded spacing/padding controls.
+- A pending automatic route transition is cancelled when the user cancels the preview, a newer route request supersedes it, or the app leaves the foreground. Manual start is correlated to the same command ID and reports actual navigation start.
+- The Android candidate version was advanced to `versionCode 59`, `versionName 2.0.0-build59`.
+
+### Engineering failure 6 — metric test used the navigation target field
+
+- **Actual:** run `50656344744` failed one test (`acceptsSafeProgressAndMetricComponents`) while validating the new metric component.
+- **Cause:** the first test placed the metric display string in `target`, but the policy correctly reserves `target` for navigation and rejects non-button navigation targets.
+- **Fix:** introduced a separate bounded `value_text` field for metric display values and updated the renderer and test.
+- **Verification:** run `50656371572` at commit `af1e8829` passed. The later health-check and foreground-cancellation commits still require their own final CI run.
+
+### Updated remaining gaps
+
+- Screenshot capture/upload/retrieval with explicit consent, privacy indicator, retention/deletion controls, and an assistant-readable private artifact is still not implemented.
+- The remote host remains a declarative UI renderer plus precompiled capabilities, not a sandboxed native feature-module runtime. It cannot safely download and execute arbitrary new Android code.
+- The assistant relay exists, but it still needs a physical Build 59 end-to-end test for each new device action and structured result.
+- The local audit log is bounded and device-local; central tamper-evident audit storage is not implemented.
+
+
+## Phase 2 engineering failure ledger — 2026-12-20
+
+### Failure 7 — remote ranking policy unit tests invoked Android JSON stubs
+
+- **Requested outcome:** verify that a signed remote ranking update changes the hotspot score deterministically and rejects out-of-range values without corrupting the active policy.
+- **Expected:** JVM unit tests exercise the policy validator without Android runtime dependencies.
+- **Actual:** Android CI run `50657705043` compiled production Kotlin but two `DriverCoreTest` cases failed with `RuntimeException` at test lines 106 and 117. The tests constructed `org.json.JSONObject`, whose Android local-test stub methods are not implemented.
+- **Evidence-based cause:** Android JSON stubs were invoked from a plain JVM unit test; not a failure of the production ranking algorithm.
+- **Fix:** split the policy API into a JSON adapter for production and a pure `Map<String, Double>` validator for deterministic JVM tests. Also applied the remote compactness scale consistently to both hotspot score calculations.
+- **Acceptance test:** run the complete Android unit-test/build workflow; verify valid bounded weights alter ETA/brand score and invalid weights leave the active policy unchanged.
+- **Status:** code fix committed; latest CI run `50658010521` is in progress and must pass before accepting this item.
+
+### Failure 8 — remote workflow policy tests omitted an assertion import
+
+- **Requested outcome:** test that remote multi-step workflows accept only short, allowlisted, reversible UI/map action sequences.
+- **Expected:** compile and run tests for valid sequences and rejection of unsafe/oversized sequences.
+- **Actual:** Android CI runs `50657759428` and `50657872300` failed test compilation because `RemoteConfigClientTest.kt` referenced `assertTrue` without importing it.
+- **Evidence-based cause:** missing JUnit static assertion import in the new test file.
+- **Fix:** added `org.junit.Assert.assertTrue` import in commit `6642d08f`.
+- **Acceptance test:** rerun Android CI at the latest phase-2 commit and verify both valid and rejected workflow-sequence tests pass.
+- **Status:** source fix committed; verification pending run `50658010521`.
+
+### Phase 2 implementation added
+
+- Remote ranking policy is now delivered through the existing signed remote configuration. Bounds are enforced for road-distance factor, assumed urban speed, time weighting, compactness, brand-tier weights, and distinct-brand bonus. Defaults preserve the previous ranking values. These are mapped-directory heuristics, not live HungerStation demand predictions.
+- Remote config version application now records a bounded local audit entry with version, timestamp, package SHA-256, ranking-policy application status, and workflow count.
+- Remote configuration now supports short, bounded multi-step action workflows. Sequences are limited to five actions; multi-step workflows may use only safe map/UI actions. Sensitive actions remain single-step and use their existing explicit controls.
+- Backend config branch `feature/promise-runtime-phase2-config` publishes config version 4 with the new bounded ranking fields and a sample safe map workflow. Backend CI run `50657788029` passed.
+- Android phase-2 branch: `feature/promise-runtime-phase2`. Its latest tests/build must pass before these changes are accepted into the main candidate.
+
+
+### Failure 9 — JUnit workflow tests were appended outside the test class
+
+- **Requested outcome:** validate bounded remote multi-step workflow sequences.
+- **Expected:** both positive and negative workflow tests are discovered as methods on `RemoteConfigClientTest`.
+- **Actual:** CI run `50658010521` compiled the source but JUnit reported `RemoteConfigClientTestKt > initializationError` with `InvalidTestClassError`.
+- **Evidence-based cause:** the two new test functions were placed after the class-closing brace.
+- **Fix:** moved both tests inside `RemoteConfigClientTest` in commit `662d757b`.
+- **Acceptance test:** rerun the complete Android CI workflow and verify JUnit discovers and passes the full test class.
+- **Status:** source fix committed; verification pending run `50658184351`.
+
+
+## Scope decision and verification update — 2026-12-20 (user-confirmed)
+
+The user explicitly confirmed the following cost/privacy constraints for completion of the current delivery:
+- Do not create a paid service, private object store, new hosted database, or other billable resource.
+- Screenshot capture/upload/storage is not required for this delivery and is excluded from the active acceptance scope. Keep the gateway capability explicitly marked `not_implemented`; do not capture or upload screenshots.
+- Keep diagnostics local and bounded on-device, and keep only non-sensitive configuration/code in the public Android repository. Do not commit coordinates, pairing credentials, device identifiers, personal data, or screenshots.
+- Do not treat a debug/test APK as the final deliverable. The user will perform physical-phone field testing after a verified final APK is prepared.
+
+This is a user-approved scope change for screenshots and central artifact storage; it does not mean those features were implemented. The original requirement remains documented above for traceability.
+
+### Confirmed phase-2 source and CI state
+
+- Android phase-2 branch: `feature/promise-runtime-phase2`.
+- Android head commit: `662d757bda5e36d7d6301d350c1b75395a9113e5`.
+- Android CI run `50658184351`: completed successfully on 2026-12-20. The workflow includes the Android unit-test/build and APK/package/signature/database verification steps configured by the repository workflow. This is CI evidence only; it is not a physical-device acceptance test and does not establish that the final signed release APK has been built or delivered.
+- The phase-2 implementation includes bounded remote ranking parameters, a bounded safe multi-step UI/map workflow, and a local 20-entry configuration audit history.
+- The Android command handler has typed responses for precise location (permission/freshness/accuracy/timestamp/provider), device-local time, and approved diagnostics. These code paths still require end-to-end verification through the paired phone and assistant relay.
+- Gateway phase-2 PR #4 remains a draft/open change. Its capability registry explicitly reports screenshot capture as `not_implemented` and native feature-module installation as `limited`. Do not claim either capability is fully supported or deployed merely because CI passed.
+
+### Remaining completion gates — not yet verified
+
+1. Review and integrate the Android and gateway phase-2 changes only after their full diffs and CI/deployment state are checked; do not merge a draft solely because one CI run passed.
+2. Verify the gateway phase-2 config and capability registry are actually present in the Render production deployment before describing remote config v4 as live.
+3. Verify the assistant relay end-to-end with a paired physical phone for fresh GPS, device-local time, diagnostics, route preview, route acknowledgement, remote timer, safe map controls, and rollback. Include permission-denied, stale-GPS, offline-phone, and backend-unavailable cases.
+4. Add/execute host-side tests for remote package schema/signature rejection, compatibility bounds, staged activation, health-gate rollback, and offline recovery; retain a last-known-good experience on every failed update.
+5. Validate that remote UI packages can replace the in-app navigation/screen composition and expose only precompiled, allowlisted host actions. New arbitrary native Android code, privileged APIs, or a different application package must use a properly signed OS-managed APK update and any required user approval.
+6. Produce a release-signed APK only after the above repository/CI gates are satisfied, then verify its package name, signing certificate, version, and embedded Riyadh database. Physical field acceptance remains for the user after delivery.
+
+### Truthful capability boundary
+
+The current remote experience is a signed declarative UI package rendered by the installed Android host, combined with precompiled allowlisted actions and remotely configurable ranking/workflow data. It can evolve the in-app experience within those supported components. It is not an unrestricted plugin runtime and cannot safely download and execute arbitrary native code. The Android platform boundary in this document remains mandatory.
+
+### Current status
+
+Phase-2 source changes and the cited Android CI run are confirmed. The screenshot work is intentionally excluded by the user's instruction. Production gateway deployment, paired-phone end-to-end acceptance, final release signing, and final APK delivery remain open; therefore the promise file is not yet complete.
+
+
+### Release packaging gap found during final-gate inspection — 2026-12-20
+
+- **Expected:** a release APK can be built and verified as the final user deliverable.
+- **Actual:** the current `android/app/build.gradle.kts` defines a release build type but no release signing configuration. The Android Actions workflow runs only `testDebugUnitTest assembleDebug`, verifies debug APKs, and uploads an artifact named `hamed-ai-delivery-2-debug-apk`. The latest successful artifact is therefore a debug/test APK, not a release-signed APK.
+- **Affected component:** Android Gradle release configuration / GitHub Actions packaging.
+- **Evidence-based cause:** no release signing configuration or release-build step is present in the inspected source/workflow. Whether a suitable signing key is configured elsewhere is not established; do not inspect or expose secret values.
+- **Required fix:** establish an authorized release-signing method without committing keystore material or passwords; add a release build and verification workflow that fails closed when signing inputs are absent; verify package ID, version, signing certificate fingerprint, APK signature, and embedded Riyadh DB; upload only the final APK artifact.
+- **Acceptance test:** CI produces the release APK from the reviewed candidate, verifies its signature and database, and publishes the APK artifact. No debug APK may be presented as final.
+- **Status:** gap documented; no release-signed APK produced or delivered.

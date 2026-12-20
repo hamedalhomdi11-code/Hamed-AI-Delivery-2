@@ -10,8 +10,8 @@ android {
         applicationId = "com.hamed.delivery2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "2.0.0-build58"
+        versionCode = 59
+        versionName = "2.0.0-build59"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     splits {

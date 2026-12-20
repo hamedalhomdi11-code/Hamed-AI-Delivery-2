@@ -3,6 +3,7 @@ package com.hamed.delivery2
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,11 +18,13 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -101,6 +104,15 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+private fun Context.findComponentActivity(): ComponentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is ComponentActivity) return current
+        current = current.baseContext
+    }
+    return current as? ComponentActivity
+}
 
 private var Night by mutableStateOf(Color(0xFF06102B))
 private var Deep by mutableStateOf(Color(0xFF0B1B45))
@@ -213,6 +225,10 @@ private fun HamedDriverApp() {
     var bridgeConnected by remember { mutableStateOf(false) }
     var remoteConfig by remember { mutableStateOf(bridgeToken?.let { RemoteConfigClient.cached(context,it) }) }
     var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
+    var remoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.cached(context,it) }) }
+    var stagedRemoteExperience by remember { mutableStateOf(bridgeToken?.let { RemoteExperienceClient.staged(context,it) }) }
+    var remoteExperienceActive by remember { mutableStateOf(remoteExperience?.replaceHome == true) }
+    var showRemoteExperiencePreview by remember { mutableStateOf(false) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
@@ -301,6 +317,7 @@ private fun HamedDriverApp() {
     var lastRerouteAt by remember { mutableLongStateOf(0L) }
     var offRouteCount by remember { mutableIntStateOf(0) }
     var routeRequestToken by remember { mutableIntStateOf(0) }
+    var pendingAutoStartCommandId by remember { mutableStateOf<String?>(null) }
     var spokenInstructionIndex by remember { mutableIntStateOf(-1) }
     var speechEngine by remember { mutableStateOf<TextToSpeech?>(null) }
     var speechReady by remember { mutableStateOf(false) }
@@ -398,6 +415,52 @@ private fun HamedDriverApp() {
             }
             "show_dashboard" -> showPlaces=true
             "diagnostic_self_check" -> runSafeDiagnosticSelfCheck()
+            "rollback_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) status=if(arabic) "تعذر استعادة الواجهة: التطبيق غير مقترن" else "Cannot roll back: device is not paired"
+                else scope.launch {
+                    val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    if(restored!=null) {
+                        remoteExperience=restored
+                        remoteExperienceActive=restored.replaceHome
+                        status=if(arabic) "تمت استعادة الواجهة السابقة" else "Previous remote experience restored"
+                    } else status=if(arabic) "لا توجد نسخة سابقة للاستعادة" else "No previous experience is available"
+                }
+            }
+            "get_device_location" -> {
+                val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                if(fineGranted) {
+                    if(!DriverLocation.tracking) DriverLocation.start(context)
+                    status=if(arabic) "جارٍ طلب موقع GPS دقيق ومحدّث" else "Requesting a fresh precise GPS fix"
+                } else {
+                    status=if(arabic) "يلزم إذن الموقع الدقيق من إعدادات التطبيق" else "Precise location permission is required"
+                }
+            }
+            "get_device_time" -> {
+                status=java.time.OffsetDateTime.now().toString()+" · "+java.time.ZoneId.systemDefault().id
+            }
+            "start_wait_timer" -> {
+                val selected=target
+                if(workActive && autoMode && !orderActive && !externalNavigationActive && selected!=null) {
+                    if(targetArrivalAt==0L) {
+                        targetArrivalAt=System.currentTimeMillis()
+                        dwellSecondsLeft=300
+                    }
+                    status=if(arabic) "بدأ عداد الانتظار خمس دقائق" else "Five-minute wait timer started"
+                } else {
+                    status=if(arabic) "فعّل وضع العمل وحدد تجمعاً أولاً" else "Start work mode and select a hotspot first"
+                }
+            }
+            "stop_wait_timer" -> {
+                targetArrivalAt=0L
+                dwellSecondsLeft=300
+                status=if(arabic) "تم إيقاف عداد الانتظار" else "Wait timer stopped"
+            }
+            "get_device_diagnostics" -> {
+                val battery=context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                val pct=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                status=if(arabic) "البطارية $pct٪ · الاتصال ${if(HamedBridgeClient.connected) "متصل" else "غير متصل"}" else "Battery $pct% · bridge ${if(HamedBridgeClient.connected) "connected" else "offline"}"
+            }
         }
     }
 
@@ -578,7 +641,14 @@ private fun HamedDriverApp() {
             }
         }
     }
-    fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false) {
+    fun requestRoute(destination:RestaurantCluster,force:Boolean=false,previewOnly:Boolean=false,autoStartAfterPreview:Boolean=false,bridgeCommandId:String?=null) {
+        pendingAutoStartCommandId?.let { pendingId ->
+            if(pendingId!=bridgeCommandId) {
+                HamedBridgeClient.acknowledgeResult(pendingId,false,JSONObject()
+                    .put("status","superseded").put("reason","A different route request replaced the pending overview"))
+                pendingAutoStartCommandId=null
+            }
+        }
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
         if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
@@ -612,13 +682,78 @@ private fun HamedDriverApp() {
                         route=bundle.displayPlan
                         routeIndex=0
                         spokenInstructionIndex=-1
-                        status=if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
-                        map?.let { activeMap ->
+                        status=if(autoStartAfterPreview) {
+                            if(arabic) "تم عرض المسار كاملاً؛ ستبدأ الملاحة تلقائياً بعد لحظات" else "Full route overview shown; navigation starts shortly"
+                        } else {
+                            if(arabic) "تم تجهيز معاينة المسار؛ اضغط ابدأ الملاحة للانطلاق" else "Route preview ready; press Start navigation to begin"
+                        }
+                        var overviewShown=false
+                        var activeOverviewMap=map
+                        val mapWaitDeadline=System.currentTimeMillis()+5_000L
+                        while(activeOverviewMap==null && System.currentTimeMillis()<mapWaitDeadline && requestToken==routeRequestToken) {
+                            kotlinx.coroutines.delay(100L)
+                            activeOverviewMap=map
+                        }
+                        activeOverviewMap?.let { activeMap ->
                             val extent=RouteOverviewBoundsCalculator.calculate(bundle.displayPlan.coordinates,null)
                             if(extent!=null) runCatching {
                                 val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
                                     .include(LatLng(extent.south,extent.west)).include(LatLng(extent.north,extent.east)).build()
                                 activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240))
+                                overviewShown=true
+                            }
+                        }
+                        if(!overviewShown) {
+                            status=if(arabic) "تعذر عرض نظرة المسار الكاملة على الخريطة" else "Could not display the full-route overview"
+                            if(!bridgeCommandId.isNullOrBlank()) {
+                                HamedBridgeClient.acknowledgeResult(
+                                    bridgeCommandId,false,JSONObject().put("status","failed").put("reason","Map unavailable or route bounds invalid")
+                                )
+                                if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                            }
+                        } else if(autoStartAfterPreview && !bridgeCommandId.isNullOrBlank()) {
+                            HamedBridgeClient.acknowledgePhase(
+                                bridgeCommandId,"overview",true,JSONObject().put("message","Full route overview displayed")
+                            )
+                        }
+                        if(!autoStartAfterPreview && overviewShown && !bridgeCommandId.isNullOrBlank()) {
+                            HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                                .put("status","preview_ready").put("message","Full route overview displayed; navigation not started"))
+                        }
+                        if(autoStartAfterPreview && overviewShown) {
+                            kotlinx.coroutines.delay(4000L)
+                            val foreground=context.findComponentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED)==true
+                            if(!foreground && requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
+                                routePreviewActive=false
+                                externalNavigationActive=false
+                                followMe=false
+                                status=if(arabic) "أُلغيت الملاحة لأن التطبيق لم يعد في الواجهة" else "Navigation cancelled because the app is no longer in the foreground"
+                                if(!bridgeCommandId.isNullOrBlank()) {
+                                    HamedBridgeClient.acknowledgeResult(bridgeCommandId,false,JSONObject()
+                                        .put("status","cancelled").put("reason","app_not_foreground"))
+                                    if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                                }
+                            } else if(requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
+                                val currentFix=DriverLocation.current ?: loc
+                                val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                                routePreviewActive=false
+                                externalNavigationActive=true
+                                followMe=true
+                                navigationFrame=initialFrame
+                                val initialMatch=routeProgressAtDistance(bundle.displayPlan.coordinates,initialFrame.distanceAlongM)
+                                    .copy(deviationMeters=initialFrame.lateralErrorM,timeMillis=System.currentTimeMillis())
+                                routeProgress=initialMatch
+                                routeProgressMeters=initialFrame.distanceAlongM.toFloat()
+                                routeUiDistance=initialFrame.distanceAlongM.toFloat()
+                                route=bundle.displayPlan
+                                routeIndex=initialMatch.segmentIndex
+                                spokenInstructionIndex=-1
+                                status=if(arabic) "بدأت الملاحة بعد معاينة المسار" else "Navigation started after route overview"
+                                if(!bridgeCommandId.isNullOrBlank()) {
+                                    HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                                        .put("status","navigation_started").put("message","Navigation started after full-route overview"))
+                                    if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                                }
                             }
                         }
                     } else {
@@ -652,6 +787,11 @@ private fun HamedDriverApp() {
                     } else {
                         if(bundle.alternatives.isNotEmpty()) "V3 route calculated · alternatives: ${bundle.alternatives.size}" else "V3 route calculated"
                     }
+                    if(!bridgeCommandId.isNullOrBlank()) {
+                        HamedBridgeClient.acknowledgeResult(bridgeCommandId,true,JSONObject()
+                            .put("status","navigation_started").put("message","Navigation started"))
+                        if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                    }
                     }
                 }
             } catch(e:Exception) {
@@ -659,7 +799,13 @@ private fun HamedDriverApp() {
                     .put("code","route_calculation_failed")
                     .put("destination_id", destination.id).put("message", (e.message ?: "route_error").take(160))
                     .put("request_token", requestToken))
-                if(requestToken==routeRequestToken) error=e.message ?: "تعذر حساب المسار"
+                if(requestToken==routeRequestToken) {
+                    error=e.message ?: "تعذر حساب المسار"
+                    if(!bridgeCommandId.isNullOrBlank()) {
+                        HamedBridgeClient.acknowledge(bridgeCommandId,false,"Route calculation failed: ${(e.message ?: "unknown").take(120)}")
+                        if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                    }
+                }
             } finally {
                 if(requestToken==routeRequestToken) busy=false
             }
@@ -673,19 +819,130 @@ private fun HamedDriverApp() {
         GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
             .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
+            "get_device_location" -> {
+                val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                val coarseGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
+                if(!fineGranted) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","permission_required")
+                        .put("permission_state",if(coarseGranted) "approximate_only" else "location_denied")
+                        .put("required_permission","ACCESS_FINE_LOCATION"))
+                } else {
+                    if(!DriverLocation.tracking) DriverLocation.start(context)
+                    scope.launch {
+                        val startedAt=System.currentTimeMillis()
+                        var fix=DriverLocation.current
+                        while((fix==null || System.currentTimeMillis()-fix.time>15_000L) && System.currentTimeMillis()-startedAt<8_000L) {
+                            kotlinx.coroutines.delay(250L)
+                            fix=DriverLocation.current
+                        }
+                        val age=fix?.let { (System.currentTimeMillis()-it.time).coerceAtLeast(0L) }
+                        if(fix==null || age==null || age>15_000L) {
+                            HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                                .put("status","stale_data").put("reason","No fresh precise GPS fix within 8 seconds")
+                                .put("permission_state","precise_granted").put("tracking",DriverLocation.tracking))
+                        } else {
+                            HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                                .put("status","success").put("latitude",fix.latitude).put("longitude",fix.longitude)
+                                .put("accuracy_m",fix.accuracy.toDouble()).put("timestamp",java.time.Instant.ofEpochMilli(fix.time).toString())
+                                .put("freshness_ms",age).put("provider",fix.provider ?: "unknown")
+                                .put("permission_state","precise_granted").put("source","android_location_fix"))
+                        }
+                    }
+                }
+            }
+            "rollback_remote_experience" -> {
+                val token=bridgeToken
+                if(token.isNullOrBlank()) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
+                } else scope.launch {
+                    val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                    if(restored!=null) {
+                        remoteExperience=restored
+                        remoteExperienceActive=restored.replaceHome
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","rolled_back").put("package_version",restored.version))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_previous_version"))
+                }
+            }
+            "get_device_time" -> {
+                val now=java.time.OffsetDateTime.now()
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success").put("device_local_timestamp",now.toString())
+                    .put("time_zone",java.time.ZoneId.systemDefault().id)
+                    .put("source","android_device_clock").put("clock_sync_status","unknown"))
+            }
+            "start_wait_timer" -> {
+                val selected=target
+                when {
+                    !workActive || autoMode.not() || externalNavigationActive || selected==null -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","unsupported").put("reason","Start work mode and select an active hotspot first"))
+                    }
+                    orderActive -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                            .put("status","unsupported").put("reason","A delivery order is active"))
+                    }
+                    targetArrivalAt>0L -> {
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","already_running").put("remaining_seconds",dwellSecondsLeft)
+                            .put("target",selected.label))
+                    }
+                    else -> {
+                        targetArrivalAt=System.currentTimeMillis()
+                        dwellSecondsLeft=300
+                        status=if(arabic) "بدأ عداد الانتظار عن بُعد: خمس دقائق" else "Remote five-minute wait timer started"
+                        HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                            .put("status","started").put("duration_seconds",300)
+                            .put("target",selected.label).put("expires_at",java.time.Instant.ofEpochMilli(targetArrivalAt+CourierRules.WAIT_WITHOUT_ORDER_MS).toString()))
+                    }
+                }
+            }
+            "stop_wait_timer" -> {
+                targetArrivalAt=0L
+                dwellSecondsLeft=300
+                status=if(arabic) "تم إيقاف عداد الانتظار" else "Wait timer stopped"
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","stopped"))
+            }
+            "get_device_diagnostics" -> {
+                val connectivity=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                val network=when {
+                    caps==null -> "offline"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+                val battery=context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                val batteryPct=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                val appInfo=context.packageManager.getPackageInfo(context.packageName,0)
+                HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
+                    .put("status","success").put("app_version_name",appInfo.versionName ?: "unknown")
+                    .put("app_version_code",appInfo.longVersionCode).put("network",network)
+                    .put("battery_percent",batteryPct).put("gps_tracking",DriverLocation.tracking)
+                    .put("bridge_connected",HamedBridgeClient.connected)
+                    .put("timestamp",java.time.OffsetDateTime.now().toString()))
+            }
             "draw_route", "route_preview" -> {
                 val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
                 val lon=payload.optDouble("longitude",payload.optDouble("lon",Double.NaN))
                 if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0 && DriverLocation.current!=null) {
-                    val label=payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination")
+                    val label=payload.optString("name",payload.optString("label",if(arabic) "وجهة من ChatGPT" else "ChatGPT destination"))
                     val destination=RestaurantCluster("chatgpt-$commandId",lat,lon,emptyList(),0.0,label,0.0,if(arabic) "وجهة خارجية" else "External destination")
                     routeRequestToken+=1;busy=false;target=destination;targetArrivalAt=0L
-                    val previewOnly=action=="route_preview"
-                    routePreviewActive=previewOnly
-                    externalNavigationActive=!previewOnly;workActive=false;orderActive=false;followMe=!previewOnly
-                    requestRoute(destination,force=true,previewOnly=previewOnly)
-                    status=if(arabic) (if(previewOnly) "جارٍ تجهيز معاينة المسار" else "تم استلام وجهة ChatGPT وحساب المسار") else (if(previewOnly) "Preparing route preview" else "ChatGPT destination received; calculating route")
-                    HamedBridgeClient.acknowledge(commandId,true,if(previewOnly) "Route preview calculation accepted; navigation not started" else "Navigation route request accepted")
+                    val previewOnly=true
+                    val autoStartAfterPreview=action=="draw_route"
+                    pendingAutoStartCommandId?.let { previousId ->
+                        if(previousId!=commandId) HamedBridgeClient.acknowledgeResult(previousId,false,JSONObject()
+                            .put("status","superseded").put("reason","A newer destination replaced the pending route preview"))
+                    }
+                    pendingAutoStartCommandId=if(autoStartAfterPreview) commandId else null
+                    routePreviewActive=true
+                    externalNavigationActive=false;workActive=false;orderActive=false;followMe=false
+                    requestRoute(destination,force=true,previewOnly=previewOnly,autoStartAfterPreview=autoStartAfterPreview,bridgeCommandId=commandId)
+                    status=if(arabic) (if(autoStartAfterPreview) "جارٍ حساب المسار وعرضه كاملاً قبل بدء الملاحة" else "جارٍ تجهيز معاينة المسار") else (if(autoStartAfterPreview) "Calculating route and showing full overview before navigation" else "Preparing route preview")
+                    HamedBridgeClient.acknowledgeAccepted(commandId,if(autoStartAfterPreview) "Route accepted; full overview then automatic navigation are pending" else "Route preview calculation accepted; navigation not started")
                 } else {
                     HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
                 }
@@ -717,6 +974,21 @@ private fun HamedDriverApp() {
                     }.onFailure {
                         HamedBridgeClient.acknowledge(commandId,false,"Could not fit active route: ${it.message ?: "camera error"}")
                     }
+                }
+            }
+            "zoom_in", "zoom_out" -> {
+                val activeMap=map
+                if(activeMap==null) {
+                    HamedBridgeClient.acknowledge(commandId,false,"Map is unavailable")
+                } else runCatching {
+                    val currentZoom=activeMap.cameraPosition.zoom
+                    val targetZoom=(currentZoom + if(action=="zoom_in") 1.0 else -1.0).coerceIn(3.0,20.5)
+                    if(targetZoom==currentZoom) error("Zoom limit reached")
+                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(targetZoom))
+                }.onSuccess {
+                    HamedBridgeClient.acknowledge(commandId,true,"Map zoom changed; route and follow state preserved")
+                }.onFailure {
+                    HamedBridgeClient.acknowledge(commandId,false,"Map zoom failed: ${it.message ?: "camera error"}")
                 }
             }
             "recenter_map" -> {
@@ -771,6 +1043,17 @@ private fun HamedDriverApp() {
                 remoteConfig=fresh
                 remoteConfigVerified=true
             }
+            kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
+        }
+    }
+    LaunchedEffect(bridgeToken,economyMode) {
+        val token=bridgeToken
+        if(token.isNullOrBlank()) { remoteExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
+        remoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.cached(context,token) }
+        stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+        while(true) {
+            val staged=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+            if(staged!=null) stagedRemoteExperience=staged
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
@@ -1096,8 +1379,19 @@ private fun HamedDriverApp() {
                                 Text(target!!.label,color=White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                                 Text("${formatDistance(route!!.distanceMeters)} · ${((route!!.durationSeconds/60.0).toInt().coerceAtLeast(1))} ${if(arabic) "دقيقة تقريباً" else "min approx."}",color=Soft,fontSize=10.sp)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
-                                    Button(onClick={ routePreviewActive=false;externalNavigationActive=true;followMe=true;requestRoute(target!!,force=true) },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
-                                    OutlinedButton(onClick={ routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) };status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled" },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
+                                    Button(onClick={
+                                        val pendingId=pendingAutoStartCommandId
+                                        routePreviewActive=false;externalNavigationActive=true;followMe=true
+                                        requestRoute(target!!,force=true,bridgeCommandId=pendingId)
+                                    },modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)) { Text(if(arabic) "ابدأ الملاحة" else "Start navigation") }
+                                    OutlinedButton(onClick={
+                                        pendingAutoStartCommandId?.let { pendingId ->
+                                            HamedBridgeClient.acknowledgeResult(pendingId,false,JSONObject().put("status","cancelled").put("reason","User cancelled route preview"))
+                                        }
+                                        pendingAutoStartCommandId=null
+                                        routePreviewActive=false;route=null;target=null;map?.let { clearRouteSources(it) }
+                                        status=if(arabic) "تم إلغاء معاينة المسار" else "Route preview cancelled"
+                                    },modifier=Modifier.weight(1f)) { Text(if(arabic) "إلغاء" else "Cancel") }
                                 }
                             }
                         }
@@ -1163,7 +1457,14 @@ private fun HamedDriverApp() {
                             remoteWorkflows.chunked(2).forEach { group ->
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                                     group.forEach { workflow ->
-                                        OutlinedButton(onClick={runRemoteWorkflow(workflow.action)},modifier=Modifier.weight(1f)) {
+                                        OutlinedButton(onClick={
+                                            scope.launch {
+                                                workflow.steps.forEachIndexed { index, action ->
+                                                    runRemoteWorkflow(action)
+                                                    if(index<workflow.steps.lastIndex) kotlinx.coroutines.delay(450L)
+                                                }
+                                            }
+                                        },modifier=Modifier.weight(1f)) {
                                             Text(if(arabic) workflow.labelAr else workflow.labelEn,fontSize=10.sp)
                                         }
                                     }
@@ -1318,6 +1619,60 @@ private fun HamedDriverApp() {
                 }) { Text(if(arabic) "مسح" else "Erase") }},
                 dismissButton={TextButton(onClick={confirmDiagnosticReset=false}) { Text(if(arabic) "إلغاء" else "Cancel") }}
             )
+            if(remoteExperienceActive && remoteExperience!=null) {
+                RemoteExperienceHost(
+                    experience=remoteExperience!!,
+                    isStaged=false,
+                    canRollback=RemoteExperienceClient.hasRollback(context),
+                    onActivate={},
+                    onRollback={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank()) scope.launch {
+                            val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                            if(restored!=null) {
+                                remoteExperience=restored
+                                remoteExperienceActive=restored.replaceHome
+                            }
+                        }
+                    },
+                    onHealthy={ remoteExperience?.let { RemoteExperienceClient.markHealthy(context,it.version) } },
+                    onClose={ remoteExperienceActive=false },
+                    onCapability={ capability -> runRemoteWorkflow(capability) }
+                )
+            } else if(showRemoteExperiencePreview && (stagedRemoteExperience ?: remoteExperience)!=null) {
+                RemoteExperienceHost(
+                    experience=(stagedRemoteExperience ?: remoteExperience)!!,
+                    isStaged=stagedRemoteExperience!=null,
+                    canRollback=false,
+                    onRollback={},
+                    onHealthy={},
+                    onActivate={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank() && stagedRemoteExperience!=null) {
+                            scope.launch {
+                                val activated=withContext(Dispatchers.IO) { RemoteExperienceClient.activateStaged(context,token) }
+                                if(activated!=null) {
+                                    remoteExperience=activated
+                                    stagedRemoteExperience=null
+                                    showRemoteExperiencePreview=false
+                                    remoteExperienceActive=activated.replaceHome
+                                }
+                            }
+                        }
+                    },
+                    onClose={ showRemoteExperiencePreview=false },
+                    onCapability={ capability -> runRemoteWorkflow(capability) }
+                )
+            } else if((stagedRemoteExperience ?: remoteExperience)!=null && !showBridgePair) {
+                Surface(
+                    modifier=Modifier.align(Alignment.TopStart).statusBarsPadding().padding(10.dp),
+                    color=Deep.copy(alpha=0.94f), shape=RoundedCornerShape(14.dp)
+                ) {
+                    TextButton(onClick={ showRemoteExperiencePreview=true },modifier=Modifier.padding(horizontal=4.dp)) {
+                        Text(if(arabic) (if(stagedRemoteExperience!=null) "معاينة تحديث الواجهة" else "تجربة واجهة عن بُعد") else (if(stagedRemoteExperience!=null) "Preview remote update" else "Remote experience"),color=Cyan,fontSize=12.sp)
+                    }
+                }
+            }
             if(showBridgePair) Dialog(onDismissRequest={ if(!bridgeToken.isNullOrBlank()) showBridgePair=false }) {
                 Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {

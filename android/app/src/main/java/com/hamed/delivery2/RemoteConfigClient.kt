@@ -16,19 +16,24 @@ import javax.crypto.spec.SecretKeySpec
 internal fun remoteConfigPollIntervalMillis(economyMode:Boolean):Long =
     if(economyMode) 60*60*1000L else 15*60*1000L
 
-data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
+data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String,val steps:List<String> = listOf(action))
 
 object RemoteWorkflowPolicy {
-    private val allowedActions=setOf("fit_route","recenter_map","zoom_in","zoom_out","show_dashboard","diagnostic_self_check")
+    private val allowedActions=setOf("fit_route","recenter_map","zoom_in","zoom_out","show_dashboard","diagnostic_self_check","get_device_location","get_device_time","get_device_diagnostics","start_wait_timer","stop_wait_timer","rollback_remote_experience")
+    private val sequenceSafeActions=setOf("fit_route","recenter_map","zoom_in","zoom_out","show_dashboard","diagnostic_self_check")
     fun validate(rows:List<Map<String,String>>):List<RemoteWorkflow> {
         val seen=mutableSetOf<String>()
         return rows.take(8).mapNotNull { row ->
             val id=row["id"].orEmpty().take(64)
-            val action=row["action"].orEmpty()
+            val steps=row["steps"].orEmpty().split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val action=row["action"].orEmpty().ifBlank { steps.firstOrNull().orEmpty() }
+            val resolvedSteps=if(steps.isEmpty()) listOf(action) else steps
             val labelAr=row["label_ar"].orEmpty().take(80)
             val labelEn=row["label_en"].orEmpty().take(80)
-            if(id.isBlank() || id in seen || action !in allowedActions || labelAr.isBlank() || labelEn.isBlank()) null
-            else { seen.add(id); RemoteWorkflow(id,labelAr,labelEn,action) }
+            val validSequence=resolvedSteps.size in 1..5 && resolvedSteps.all { it in allowedActions } &&
+                (resolvedSteps.size==1 || resolvedSteps.all { it in sequenceSafeActions })
+            if(id.isBlank() || id in seen || !validSequence || action!=resolvedSteps.first() || labelAr.isBlank() || labelEn.isBlank()) null
+            else { seen.add(id); RemoteWorkflow(id,labelAr,labelEn,action,resolvedSteps) }
         }
     }
 }
@@ -60,12 +65,14 @@ object RemoteConfigClient {
                 if (!isCompatible(context, config)) return null
                 val prefs=context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 val highest=prefs.getInt("highest_config_version",0)
+                val version=config.optInt("config_version",0)
                 prefs.edit()
                     .putString(PAYLOAD_KEY, payload)
                     .putString(SIGNATURE_KEY, signature)
-                    .putInt("highest_config_version",maxOf(highest,config.optInt("config_version",0)))
+                    .putInt("highest_config_version",maxOf(highest,version))
                     .apply()
-                applyFeaturePolicy(context, config)
+                val rankingApplied=applyFeaturePolicy(context, config)
+                if(version>highest) recordConfigAudit(context,config,payload,rankingApplied)
                 config
             }
         }.getOrNull()
@@ -76,7 +83,8 @@ object RemoteConfigClient {
         val rows=(0 until minOf(array.length(),8)).mapNotNull { index ->
             val item=array.optJSONObject(index) ?: return@mapNotNull null
             mapOf("id" to item.optString("id"),"action" to item.optString("action"),
-                "label_ar" to item.optString("label_ar"),"label_en" to item.optString("label_en"))
+                "label_ar" to item.optString("label_ar"),"label_en" to item.optString("label_en"),
+                "steps" to item.optJSONArray("steps")?.let { steps -> (0 until steps.length()).map { steps.optString(it) }.joinToString(",") }.orEmpty())
         }
         return RemoteWorkflowPolicy.validate(rows)
     }
@@ -110,12 +118,35 @@ object RemoteConfigClient {
         }.getOrNull()
     }
 
-    private fun applyFeaturePolicy(context: Context, config: JSONObject) {
+    private fun applyFeaturePolicy(context: Context, config: JSONObject):Boolean {
         val features = config.optJSONObject("features") ?: JSONObject()
         context.applicationContext.getSharedPreferences("gps_blackbox", Context.MODE_PRIVATE).edit()
             .putBoolean("remote_enabled", features.optBoolean("gps_black_box", true)).apply()
         context.applicationContext.getSharedPreferences("cluster_learning", Context.MODE_PRIVATE).edit()
             .putBoolean("remote_enabled", features.optBoolean("local_cluster_learning", true)).apply()
+        return CourierRules.applyRemoteRankingConfig(config.optJSONObject("ranking"))
+    }
+
+    private fun recordConfigAudit(context:Context,config:JSONObject,payload:String,rankingApplied:Boolean) {
+        val prefs=context.applicationContext.getSharedPreferences("hamed_remote_config_audit",Context.MODE_PRIVATE)
+        val history=runCatching { org.json.JSONArray(prefs.getString("history","[]")) }.getOrElse { org.json.JSONArray() }
+        val digest=runCatching {
+            val bytes=java.util.Base64.getDecoder().decode(payload)
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }.getOrDefault("unavailable")
+        history.put(JSONObject()
+            .put("version",config.optInt("config_version",0))
+            .put("applied_at",System.currentTimeMillis())
+            .put("sha256",digest)
+            .put("ranking_applied",rankingApplied)
+            .put("workflow_count",config.optJSONArray("workflows")?.length() ?: 0))
+        while(history.length()>20) history.remove(0)
+        prefs.edit().putString("history",history.toString()).apply()
+    }
+
+    fun configAuditHistory(context:Context):org.json.JSONArray {
+        val prefs=context.applicationContext.getSharedPreferences("hamed_remote_config_audit",Context.MODE_PRIVATE)
+        return runCatching { org.json.JSONArray(prefs.getString("history","[]")) }.getOrElse { org.json.JSONArray() }
     }
 
     private fun isCompatible(context: Context, config: JSONObject): Boolean {

@@ -84,6 +84,40 @@ class DriverCoreTest {
         assertTrue(CourierRules.ARRIVAL_RESET_RADIUS_METERS>CourierRules.ARRIVAL_RADIUS_METERS)
     }
 
+    @Test fun remoteRankingConfigChangesEstimatedDriveTimeAndScoreDeterministically() {
+        try {
+            CourierRules.resetRemoteRankingConfigForTests()
+            val baseline=CourierRules.estimateUrbanDriveMinutes(1_000.0)
+            val applied=CourierRules.applyRemoteRankingConfig(mapOf(
+                "road_distance_factor" to 1.5,
+                "urban_speed_kmh" to 30.0,
+                "travel_time_weight_minutes" to 30.0,
+                "tier1_brand_weight" to 4.0))
+            assertTrue(applied)
+            val updated=CourierRules.estimateUrbanDriveMinutes(1_000.0)
+            assertTrue(updated < baseline)
+            val before=CourierRules.priorityHotspotPotentialScore(
+                listOf(FoodPlace("a","A",24.7,46.6,"restaurant",priorityTier=1,brandId="brand-a")),100.0)
+            CourierRules.applyRemoteRankingConfig(mapOf("tier1_brand_weight" to 8.0))
+            val after=CourierRules.priorityHotspotPotentialScore(
+                listOf(FoodPlace("a","A",24.7,46.6,"restaurant",priorityTier=1,brandId="brand-a")),100.0)
+            assertTrue(after > before)
+        } finally {
+            CourierRules.resetRemoteRankingConfigForTests()
+        }
+    }
+
+    @Test fun remoteRankingConfigRejectsUnsafeBoundsWithoutChangingActivePolicy() {
+        try {
+            CourierRules.resetRemoteRankingConfigForTests()
+            val baseline=CourierRules.estimateUrbanDriveMinutes(1_000.0)
+            assertTrue(!CourierRules.applyRemoteRankingConfig(mapOf("urban_speed_kmh" to 500.0)))
+            assertEquals(baseline,CourierRules.estimateUrbanDriveMinutes(1_000.0),0.0001)
+        } finally {
+            CourierRules.resetRemoteRankingConfigForTests()
+        }
+    }
+
     @Test fun nearbyUsefulHotspotCanOutrankFartherDenseHotspot() {
         val nearby=CourierRules.hotspotScore(6,80.0,300.0)
         val far=CourierRules.hotspotScore(50,600.0,8000.0)

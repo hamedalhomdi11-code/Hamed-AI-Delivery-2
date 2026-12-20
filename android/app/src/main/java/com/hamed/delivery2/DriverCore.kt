@@ -92,7 +92,7 @@ object DriverDatabase {
             val estimatedDriveMinutes=CourierRules.estimateUrbanDriveMinutes(distance)
             val opportunity=CourierRules.priorityHotspotPotentialScore(cluster.places,cluster.radiusMeters)
             // Distance-derived urban ETA is explicitly an estimate, not live traffic or a routed ETA.
-            val timeAdjustedScore=opportunity/(1.0+estimatedDriveMinutes/18.0)
+            val timeAdjustedScore=opportunity/(1.0+estimatedDriveMinutes/CourierRules.travelTimeWeightMinutes)
             val learningAdjustment=ClusterLearningStore.adjustment(cluster.id)
             val tier1=cluster.places.count { it.priorityTier==1 }
             val tier2=cluster.places.count { it.priorityTier==2 }
@@ -341,6 +341,65 @@ object OffRouteRules {
 }
 
 object CourierRules {
+    @Volatile var roadDistanceFactor:Double=1.28
+        private set
+    @Volatile var urbanSpeedKmh:Double=22.0
+        private set
+    @Volatile var travelTimeWeightMinutes:Double=18.0
+        private set
+    @Volatile private var compactnessScaleMeters:Double=300.0
+    @Volatile private var tier1BrandWeight:Double=2.5
+    @Volatile private var tier2BrandWeight:Double=1.25
+    @Volatile private var tier3BrandWeight:Double=0.10
+    @Volatile private var distinctBrandBonus:Double=0.35
+
+    /** JSONObject adapter used by the signed remote config loader. */
+    fun applyRemoteRankingConfig(config:JSONObject?):Boolean {
+        if(config==null) return false
+        return applyRemoteRankingConfig(mapOf(
+            "road_distance_factor" to config.optDouble("road_distance_factor",1.28),
+            "urban_speed_kmh" to config.optDouble("urban_speed_kmh",22.0),
+            "travel_time_weight_minutes" to config.optDouble("travel_time_weight_minutes",18.0),
+            "compactness_scale_meters" to config.optDouble("compactness_scale_meters",300.0),
+            "tier1_brand_weight" to config.optDouble("tier1_brand_weight",2.5),
+            "tier2_brand_weight" to config.optDouble("tier2_brand_weight",1.25),
+            "tier3_brand_weight" to config.optDouble("tier3_brand_weight",0.10),
+            "distinct_brand_bonus" to config.optDouble("distinct_brand_bonus",0.35)
+        ))
+    }
+
+    /** Pure bounded policy entry point, independently testable without Android JSON stubs. */
+    fun applyRemoteRankingConfig(values:Map<String,Double>):Boolean {
+        val road=values["road_distance_factor"] ?: 1.28
+        val speed=values["urban_speed_kmh"] ?: 22.0
+        val time=values["travel_time_weight_minutes"] ?: 18.0
+        val compact=values["compactness_scale_meters"] ?: 300.0
+        val tier1=values["tier1_brand_weight"] ?: 2.5
+        val tier2=values["tier2_brand_weight"] ?: 1.25
+        val tier3=values["tier3_brand_weight"] ?: 0.10
+        val brandBonus=values["distinct_brand_bonus"] ?: 0.35
+        if(!road.isFinite() || road !in 1.0..2.5 ||
+            !speed.isFinite() || speed !in 5.0..60.0 ||
+            !time.isFinite() || time !in 1.0..120.0 ||
+            !compact.isFinite() || compact !in 50.0..2000.0 ||
+            !tier1.isFinite() || tier1 !in 0.0..10.0 ||
+            !tier2.isFinite() || tier2 !in 0.0..8.0 ||
+            !tier3.isFinite() || tier3 !in 0.0..2.0 ||
+            !brandBonus.isFinite() || brandBonus !in 0.0..2.0) return false
+        roadDistanceFactor=road
+        urbanSpeedKmh=speed
+        travelTimeWeightMinutes=time
+        compactnessScaleMeters=compact
+        tier1BrandWeight=tier1
+        tier2BrandWeight=tier2
+        tier3BrandWeight=tier3
+        distinctBrandBonus=brandBonus
+        return true
+    }
+
+    internal fun resetRemoteRankingConfigForTests() {
+        applyRemoteRankingConfig(emptyMap())
+    }
     const val WAIT_WITHOUT_ORDER_MS=5*60*1000L
     const val AUTOMATIC_EXCLUSION_MS=15*60*1000L
     const val MANUAL_EXCLUSION_MS=10*60*1000L
@@ -355,7 +414,7 @@ object CourierRules {
     fun hotspotScore(count:Int,radiusMeters:Double,distanceMeters:Double):Double {
         if(count<=0) return 0.0
         val density=ln(count.toDouble()+1.0)
-        val compactness=1.0/(1.0+(radiusMeters/300.0).coerceAtLeast(0.0))
+        val compactness=1.0/(1.0+(radiusMeters/compactnessScaleMeters).coerceAtLeast(0.0))
         return density*compactness*1000.0/(distanceMeters.coerceAtLeast(0.0)+500.0)
     }
 
@@ -372,21 +431,21 @@ object CourierRules {
         val tier3=places.count { it.priorityTier==3 && it.brandId.isNotBlank() }
         val knownBrands=places.filter { it.priorityTier in 1..3 && it.brandId.isNotBlank() }
             .map { it.brandId }.distinct().size
-        val distinctBonus=(knownBrands-1).coerceAtLeast(0)*0.35
-        val multiplier=1.0+tier1*2.5+tier2*1.25+tier3*0.10+distinctBonus
+        val distinctBonus=(knownBrands-1).coerceAtLeast(0)*distinctBrandBonus
+        val multiplier=1.0+tier1*tier1BrandWeight+tier2*tier2BrandWeight+tier3*tier3BrandWeight+distinctBonus
         val density=ln(places.size.toDouble()+1.0)
-        val compactness=1.0/(1.0+(radiusMeters/300.0).coerceAtLeast(0.0))
+        val compactness=1.0/(1.0+(radiusMeters/compactnessScaleMeters).coerceAtLeast(0.0))
         return density*compactness*multiplier*1000.0
     }
 
     fun estimateUrbanDriveMinutes(straightDistanceMeters:Double):Double {
         if(!straightDistanceMeters.isFinite() || straightDistanceMeters<0.0) return Double.MAX_VALUE
-        val estimatedRoadDistance=straightDistanceMeters*1.28
-        return estimatedRoadDistance/(22_000.0/60.0)
+        val estimatedRoadDistance=straightDistanceMeters*roadDistanceFactor
+        return estimatedRoadDistance/(urbanSpeedKmh*1000.0/60.0)
     }
 
     fun priorityHotspotScore(places:List<FoodPlace>,radiusMeters:Double,distanceMeters:Double):Double =
-        priorityHotspotPotentialScore(places,radiusMeters)/(1.0+estimateUrbanDriveMinutes(distanceMeters)/18.0)
+        priorityHotspotPotentialScore(places,radiusMeters)/(1.0+estimateUrbanDriveMinutes(distanceMeters)/travelTimeWeightMinutes)
 }
 
 object ClusterEngine {

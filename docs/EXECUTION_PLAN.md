@@ -167,3 +167,37 @@ This section distinguishes code present on the integration branch from verified 
 - Diagnostics remain local and encrypted; no location trace is uploaded automatically.
 - Remote configuration can change only declared, validated settings/feature flags. New native Android capabilities still require an APK update.
 - A successful CI build does not substitute for road testing on the user's phone.
+
+
+## 9. Implementation checkpoint — 2026-12-20
+
+Implementation is underway on isolated branch `feature/promise-runtime-phase1`; `main` has not been modified. The remote experience runtime, declarative Compose renderer, signed package fetch/cache, capability model validation, structured location/time/diagnostic results, remote map zoom, and route-overview-before-navigation flow have been added. The backend feature branch `feature/remote-experience-api` adds the signed package endpoint and capability registry.
+
+Automated evidence:
+- Android run `50654932279` succeeded at commit `1c62fdb6cd14156f5cc396364ab521b22ba9def9`, including unit tests, APK build, signature/package checks, and Riyadh database verification.
+- Backend run `50655042404` succeeded, including Python compile and API unit tests.
+- Android commits after `1c62fdb6` were still undergoing CI at the time of this checkpoint.
+- Backend branch has not been merged into the Render service branch or deployed.
+- No physical-device test has yet been completed; therefore no feature in this checkpoint is claimed as field-verified or release-complete.
+
+Next gates: finish and pass CI on the latest Android head; deploy the backend API only after its PR is reviewed; then run correlated phone/backend tests. Continue with screenshot capture/retrieval, remote timer/workflow engine, staged activation/rollback, full capability integration, offline recovery, and the remaining physical-device acceptance tests.
+
+
+## 10. Implementation continuation — 2026-12-20
+
+Remote UI package delivery is now staged and previewable; full-home replacement requires explicit in-app activation. A bounded local lifecycle audit was added. The existing five-minute hotspot timer is exposed through authenticated start/stop commands, preserving the existing 15-minute exclusion behavior. The Android bridge now supports accepted/overview/completed/failed acknowledgement phases, and route requests distinguish the overview stage from navigation start.
+
+Backend PR #1 was merged and its Render deployment `dep-dck0r3nf3r2c7395rsag` reached `live`. A follow-up backend PR for phase-aware acknowledgements is in progress and must be deployed before the new phase lifecycle can be relied upon.
+
+CI found and corrected a Compose signature ordering issue and a missing Kotlin return in staged activation. The current branch head after acknowledgement/route changes remains under CI; do not use the earlier successful builds as proof for the latest commit. Still no physical-device acceptance run, final APK release, or completion claim.
+
+
+## 11. Assistant relay and safety gates — 2026-12-20
+
+The existing GitHub Actions command relay on the gateway's `chatgpt-relay` branch is the assistant-readable command path: it posts a command to Render, polls its status, and prints the structured device result in the workflow log. The relay is compatible with the newly deployed phase-aware backend. It has not yet been tested with the Build 59 app installed on the physical phone.
+
+Remote home replacement is staged for preview and requires explicit activation. The active package is marked healthy only after its first render; an unconfirmed activation rolls back to the last known-good package or the built-in app. A rollback button and authenticated rollback command are available. Route previews now cancel when superseded, cancelled by the user, or when the app leaves the foreground; the route command completes only after navigation actually starts.
+
+Render deploy `dep-dck0um4s728c73cb8jd0` for backend commit `59588d58aa2d88ee7d0ba73dfe43f1807b323ece` reached `live`. Android build candidate is versionCode 59 / versionName 2.0.0-build59. The last successful Android run `50656371572` passed at commit `af1e8829`; later health-check/foreground-cancellation commits still require a final CI pass.
+
+Still not complete: screenshot consent/capture/private retrieval, a sandboxed native feature-module runtime, central audit storage, and physical-device acceptance testing of every new capability. Do not call the promise file complete until these are either implemented and tested or explicitly scoped out by the user.
