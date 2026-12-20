@@ -64,3 +64,31 @@ For each reproduction, record:
 - screenshot or short screen recording if safely captured while stopped.
 
 **Safety:** Never inspect or operate the phone while driving. Perform observations and capture evidence only when safely stopped.
+
+
+---
+
+## Issue 2 — Missing route-overview / fit-route bridge command
+
+**Status:** Recorded; not implemented or tested yet.
+
+### Confirmed location of the gap
+- The Render bridge service and GitHub Actions relay are already functioning for supported commands. A `draw_route` command successfully reached the phone and the route appeared in Hamed AI Delivery 2.
+- The missing capability is in the Android application command handler, specifically the bridge command handling in `MainActivity.kt`.
+- The inspected handler supports `draw_route` / `route_preview`, `recenter_map`, `show_dashboard`, and `fuel_estimate`; it does not currently support `fit_route` or an equivalent route-bounds camera action.
+- Therefore, sending `fit_route` to the current installed build would be rejected as unsupported by the app. This is not currently identified as a Render-service or transport-channel failure.
+
+### Required behavior
+Add a new app-side bridge action named `fit_route` that adjusts the camera to show the complete active route from origin/current route start to destination, using route geometry bounds and suitable padding for UI overlays.
+
+It must not behave like `recenter_map`: do not center specifically on the driver's current location. Preserve the route, driver arrow, and navigation state. Prevent the active follow-camera loop from immediately overriding the overview; use an explicit route-overview camera mode or equivalent state. Define how/when normal follow mode resumes (for example, on explicit recenter/follow action).
+
+### Acceptance tests
+1. With an active route, `fit_route` displays the full route within the visible map area.
+2. It does not move the map center to the driver's current position as a recenter operation.
+3. The follow-camera loop does not immediately zoom back in or override the overview.
+4. Driver arrow, route geometry, destination marker, and navigation remain intact.
+5. Explicit recenter/follow restores normal driver-follow behavior.
+6. Existing `draw_route` and `recenter_map` behavior remains unchanged.
+
+**Implementation boundary:** This requires an Android app code change and a new APK build/install. No Render or relay change is indicated by the current inspection unless later testing reveals a separate protocol issue.
