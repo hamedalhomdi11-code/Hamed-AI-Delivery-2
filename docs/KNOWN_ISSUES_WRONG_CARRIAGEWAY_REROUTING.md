@@ -229,3 +229,65 @@ Because Android restricts background work and location collection, continuous lo
 7. Remote remediation is authenticated, authorized, auditable, reversible, and cannot bypass native Android permission/security boundaries.
 
 **Implementation boundary:** This is a new app + backend subsystem. The existing bridge can carry control commands, but it does not currently provide this diagnostic recorder, telemetry schema, replay, or root-cause analysis.
+
+
+## 5. Approved diagnostic enhancements and exhaustive GPS/navigation event recording
+
+**User approval:** The user explicitly approved all four proposed diagnostic enhancements:
+1. Map-based session replay / event timeline.
+2. Automatic anomaly detection.
+3. Evidence-based diagnostic report and repair proposal.
+4. Smart Black Box / bounded flight recorder.
+
+### Exhaustive recording of position jumps and route recalculations
+
+The user additionally requires that every GPS/position irregularity and every navigation reaction be recorded, including very small events as well as major incidents, so that intermittent defects can be diagnosed from evidence rather than guesswork.
+
+Record each raw location update and each downstream decision as separate, correlated events. Do not silently discard a point from diagnostics merely because the navigation filter rejects it.
+
+For every location event, capture where available:
+- Unique event ID, session ID, monotonic and wall-clock timestamps, sequence number, provider/source.
+- Raw latitude/longitude, reported accuracy, speed, bearing/heading, altitude, elapsed realtime, age/staleness, mock flag and provider/permission state.
+- Previous raw point and delta: elapsed time, distance, calculated speed, bearing change, and accuracy change.
+- Filtered/accepted position separately from raw position.
+- Map-matched position and candidate road/segment IDs, direction, carriageway, match distance, heading agreement and confidence.
+- Decision taken: accepted, smoothed, delayed, rejected, snapped, held, or used for rerouting; include exact reason and thresholds/rule version.
+- Arrow target/rendered position and heading, route progress, camera target/bearing/zoom/tilt and follow/overview state when affected.
+
+For every navigation recalculation, record:
+- Trigger and cause (off-route, location jump, heading reversal, route deviation, destination change, manual command, network/route-engine response, etc.).
+- Position and route version before and after the event.
+- Previous route geometry/progress and newly calculated route geometry/progress.
+- Candidate roads/routes considered, selected road/segment, direction and carriageway, legal connectivity/one-way checks, and why alternatives were rejected when available.
+- Whether the route changed, whether the arrow jumped, whether the camera moved, and whether follow mode changed.
+- Request/response timing, result status, errors, retry count and route-engine/provider metadata.
+
+### Event granularity and reliability
+
+- Record every received point and every relevant decision, not only events that cross a major-anomaly threshold. Keep tiny fluctuations and rejected points available for diagnosis.
+- Preserve exact event ordering with monotonic timestamps and sequence numbers so a replay can reconstruct what the app knew at each moment.
+- Use a bounded, encrypted local ring buffer with configurable retention and upload policy. Prioritize preserving the complete incident window, including pre-event context, when an anomaly is detected.
+- Upload in batches with retry/backoff and configurable Wi-Fi/mobile-data policy. Diagnostics must never block navigation or cause route/arrow updates to stall.
+- If storage or data limits require sampling or dropping low-priority records, explicitly record a gap/drop counter and reason; never present an incomplete trace as complete.
+- Provide filters and zoom levels in the diagnostic viewer, but retain the underlying raw event detail for export and root-cause analysis.
+- Correlate all records with app build, diagnostic policy/rules version, route session, bridge command IDs and device/OS metadata needed for reproduction, while minimizing identifying data and never recording secrets.
+
+### Detection and diagnostic outcomes
+
+Automatically flag and correlate even brief events such as:
+- Single-point GPS spikes, small coordinate jumps, stale/reordered fixes, sudden accuracy degradation.
+- Heading flips/reversals, speed discontinuities, implausible acceleration, oscillation between parallel roads or opposite carriageways.
+- Arrow displacement/rotation discontinuities, map-match snaps, route-progress regression, off-route toggles, repeated or unnecessary reroutes.
+- Route geometry changes without a clear trigger, camera/follow-mode jumps, and bridge command failures or delayed acknowledgements.
+
+Each incident report should show the raw point(s), filtered point(s), matched road, route before/after, arrow/camera state, decision reason, confidence and supporting timestamps. Distinguish confirmed evidence from hypotheses; suggest a minimal reversible fix and a regression test. No automatic code modification or risky remediation without explicit authorization.
+
+### Acceptance tests
+
+- A deliberately injected tiny GPS fluctuation is present in the event log even if the filter smooths it and no reroute occurs.
+- A deliberately injected large GPS jump records the raw point, filter decision, arrow response and any route recalculation with a common timeline.
+- A wrong-carriageway snap records both carriageway candidates, heading/direction evidence, selected candidate and reason.
+- Every route recalculation has a traceable trigger, before/after route version and outcome.
+- Exported session replay can reconstruct the order of raw fixes, filter decisions, map matching, arrow changes, camera changes and reroutes.
+- Any missing or sampled event range is explicitly marked; the system never claims a trace is exhaustive when records were lost.
+- Diagnostic collection remains bounded, encrypted, privacy-filtered and non-blocking, and navigation continues offline if Render is unavailable.
