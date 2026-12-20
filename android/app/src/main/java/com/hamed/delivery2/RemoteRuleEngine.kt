@@ -19,7 +19,8 @@ data class RemoteScoreInput(
     val variety: Double,
     val accessibility: Double,
     val timeFit: Double,
-    val restaurantCount: Double
+    val restaurantCount: Double,
+    val localPreference: Double = 0.5
 )
 
 data class RemoteScoreResult(
@@ -36,7 +37,8 @@ object RemoteRuleEngine {
         "variety" to { it.variety },
         "accessibility" to { it.accessibility },
         "time_fit" to { it.timeFit },
-        "restaurant_count" to { it.restaurantCount }
+        "restaurant_count" to { it.restaurantCount },
+        "local_preference" to { it.localPreference }
     )
 
     private const val MAX_RULES = 32
