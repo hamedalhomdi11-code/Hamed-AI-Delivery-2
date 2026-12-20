@@ -39,6 +39,7 @@ object RemoteConfigClient {
                 val signature = envelope.getString("signature")
                 val config = verifyPayload(payload, signature, deviceToken) ?: return null
                 if (!isCompatible(context, config)) return null
+                rememberVersion(context, config)
                 context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putString(PAYLOAD_KEY, payload)
                     .putString(SIGNATURE_KEY, signature)
@@ -56,6 +57,7 @@ object RemoteConfigClient {
         val signature = prefs.getString(SIGNATURE_KEY, null) ?: return null
         val config = verifyPayload(payload, signature, deviceToken) ?: return null
         if (!isCompatible(context, config)) return null
+        rememberVersion(context, config)
         applyFeaturePolicy(context, config)
         return config
     }
@@ -85,6 +87,16 @@ object RemoteConfigClient {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionCode
         }.getOrDefault(0)
-        return currentVersion >= config.optInt("minimum_app_version_code", Int.MAX_VALUE)
+        if (currentVersion < config.optInt("minimum_app_version_code", Int.MAX_VALUE)) return false
+        val highest = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("highest_config_version", 0)
+        return config.optInt("config_version", 0) >= highest
+    }
+
+    private fun rememberVersion(context: Context, config: JSONObject) {
+        val incoming = config.optInt("config_version", 0)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val highest = prefs.getInt("highest_config_version", 0)
+        if (incoming > highest) prefs.edit().putInt("highest_config_version", incoming).apply()
     }
 }
