@@ -964,6 +964,12 @@ private fun HamedDriverApp() {
                                     requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=step.capability=="navigation.start_route")
                                     true
                                 }
+                                "navigation.preview_selected", "navigation.start_selected" -> {
+                                    val selected=target ?: error("No hotspot is selected")
+                                    if(DriverLocation.current==null) error("Current location unavailable")
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=step.capability=="navigation.start_selected")
+                                    true
+                                }
                                 "dashboard.open" -> { showPlaces=true; true }
                                 "wait_timer.start" -> {
                                     if(!workActive || !autoMode || orderActive || externalNavigationActive || target==null)
@@ -1906,6 +1912,13 @@ private fun HamedDriverApp() {
                                     true
                                 }
                             }
+                            "navigation.preview_selected", "navigation.start_selected" -> target?.let { selected ->
+                                if(DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_selected")
+                                    true
+                                }
+                            } ?: false
                             "dashboard.open" -> { showPlaces=true;true }
                             "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
                                 if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
@@ -2017,6 +2030,13 @@ private fun HamedDriverApp() {
                                     true
                                 }
                             }
+                            "navigation.preview_selected", "navigation.start_selected" -> target?.let { selected ->
+                                if(DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_selected")
+                                    true
+                                }
+                            } ?: false
                             "dashboard.open" -> { showPlaces=true;true }
                             "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
                                 if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
