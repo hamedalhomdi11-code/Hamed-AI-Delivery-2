@@ -1,0 +1,79 @@
+package com.hamed.delivery2
+
+import android.content.Context
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Fetches declarative configuration only. It cannot download or execute native code.
+ * The payload is HMAC-verified with the existing per-device bridge token before use.
+ */
+object RemoteConfigClient {
+    private const val PREFS = "hamed_remote_config"
+    private const val PAYLOAD_KEY = "signed_payload"
+    private const val SIGNATURE_KEY = "signature"
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    fun fetch(context: Context, deviceToken: String): JSONObject? {
+        if (deviceToken.isBlank()) return null
+        val request = Request.Builder()
+            .url("${HamedBridgeClient.BASE_URL}/v1/config")
+            .header("X-Device-Token", deviceToken)
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val envelope = JSONObject(response.body?.string().orEmpty())
+                val payload = envelope.getString("payload")
+                val signature = envelope.getString("signature")
+                val config = verifyPayload(payload, signature, deviceToken) ?: return null
+                if (!isCompatible(context, config)) return null
+                context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(PAYLOAD_KEY, payload)
+                    .putString(SIGNATURE_KEY, signature)
+                    .apply()
+                config
+            }
+        }.getOrNull()
+    }
+
+    fun cached(context: Context, deviceToken: String): JSONObject? {
+        if (deviceToken.isBlank()) return null
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val payload = prefs.getString(PAYLOAD_KEY, null) ?: return null
+        val signature = prefs.getString(SIGNATURE_KEY, null) ?: return null
+        val config = verifyPayload(payload, signature, deviceToken) ?: return null
+        return config.takeIf { isCompatible(context, it) }
+    }
+
+    private fun verifyPayload(payload: String, signature: String, token: String): JSONObject? {
+        val bytes = Base64.decode(payload, Base64.DEFAULT)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val expected = mac.doFinal(bytes)
+        val supplied = signature.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
+        if (!MessageDigest.isEqual(expected, supplied)) return null
+        val config = JSONObject(bytes.toString(Charsets.UTF_8))
+        if (config.optInt("schema_version", -1) != 1) return null
+        return config
+    }
+
+    private fun isCompatible(context: Context, config: JSONObject): Boolean {
+        val currentVersion = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+        }.getOrDefault(0)
+        return currentVersion >= config.optInt("minimum_app_version_code", Int.MAX_VALUE)
+    }
+}
