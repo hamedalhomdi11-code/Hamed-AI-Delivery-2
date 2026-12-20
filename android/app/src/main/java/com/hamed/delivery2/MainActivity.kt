@@ -263,6 +263,7 @@ private fun HamedDriverApp() {
     var confirmDiagnosticReset by remember { mutableStateOf(false) }
     var replayPoints by remember { mutableStateOf(emptyList<Pair<Double,Double>>()) }
     var replayIndex by remember { mutableIntStateOf(0) }
+    var replayTitle by remember { mutableStateOf("") }
     var showReplayControls by remember { mutableStateOf(false) }
     fun refreshDiagnostics() {
         scope.launch {
@@ -911,7 +912,7 @@ private fun HamedDriverApp() {
                         modifier=Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max=300.dp)
                     ) {
                         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                            Text(if(arabic) "إعادة تشغيل جلسة GPS" else "GPS session replay",color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                            Text((if(arabic) "إعادة تشغيل جلسة GPS · " else "GPS session replay · ")+replayTitle,color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
                             Text("${replayIndex+1} / ${replayPoints.size}",color=White,fontSize=10.sp)
                             Slider(value=replayIndex.toFloat(),onValueChange={replayIndex=it.toInt().coerceIn(0,replayPoints.lastIndex)},
                                 valueRange=0f..replayPoints.lastIndex.toFloat(),steps=(replayPoints.size-2).coerceAtLeast(0))
@@ -1055,34 +1056,48 @@ private fun HamedDriverApp() {
                                 }
                             }
                         }
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
-                            Button(onClick={
-                                val points=diagnosticEvents.filter { it.optString("type")=="navigation_match" }
-                                    .mapNotNull { event ->
-                                        val d=event.optJSONObject("details") ?: return@mapNotNull null
-                                        val lat=d.optDouble("matched_lat",Double.NaN)
-                                        val lon=d.optDouble("matched_lon",Double.NaN)
-                                        if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                        Column(verticalArrangement=Arrangement.spacedBy(7.dp),modifier=Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                Button(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="navigation_match" }
+                                        .mapNotNull { event ->
+                                            val d=event.optJSONObject("details") ?: return@mapNotNull null
+                                            val lat=d.optDouble("matched_lat",Double.NaN)
+                                            val lon=d.optDouble("matched_lon",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "الموقع المطابق للطريق" else "Road-matched positions"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
                                     }
-                                if(points.size>=2) {
-                                    replayPoints=points
-                                    replayIndex=points.lastIndex
-                                    showReplayControls=true
-                                    showDiagnostics=false
-                                    followMe=false
-                                    val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b ->
-                                        points.forEach { b.include(LatLng(it.first,it.second)) }
-                                    }.build()
-                                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="navigation_match" }>=2) {
+                                    Text(if(arabic) "عرض المسار المطابق" else "Replay matched")
                                 }
-                            },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="navigation_match" }>=2) {
-                                Text(if(arabic) "إعادة عرض المسار" else "Replay on map")
+                                OutlinedButton(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="gps_raw_fix" }
+                                        .mapNotNull { event ->
+                                            val lat=event.optDouble("latitude",Double.NaN);val lon=event.optDouble("longitude",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "نقاط GPS الخام" else "Raw GPS fixes"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                    }
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="gps_raw_fix" }>=2) {
+                                    Text(if(arabic) "عرض GPS الخام" else "Replay raw GPS")
+                                }
                             }
-                            OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
-                                Text(if(arabic) "مسح السجلات" else "Erase logs")
-                            }
-                            TextButton(onClick={showDiagnostics=false},modifier=Modifier.weight(1f)) {
-                                Text(if(arabic) "إغلاق" else "Close")
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
+                                    Text(if(arabic) "مسح السجلات" else "Erase logs")
+                                }
+                                TextButton(onClick={showDiagnostics=false},modifier=Modifier.weight(1f)) {
+                                    Text(if(arabic) "إغلاق" else "Close")
+                                }
                             }
                         }
                     }
