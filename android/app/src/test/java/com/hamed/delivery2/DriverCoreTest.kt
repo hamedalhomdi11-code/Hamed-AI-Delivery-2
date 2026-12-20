@@ -368,6 +368,19 @@ class DriverCoreTest {
         assertTrue(upcomingRouteManeuvers(r,routeLengthMeters(points)*.40,180.0).any{it.text=="2"})
     }
 
+
+    @Test fun clusterOpportunityScoreUsesMappedEvidenceAndEstimatedDriveTime() {
+        val nearby=CourierRules.estimateUrbanDriveMinutes(2_000.0)
+        val farther=CourierRules.estimateUrbanDriveMinutes(8_000.0)
+        assertTrue(nearby<farther)
+        val known=FoodPlace("kudu-1","Kudu",24.7,46.6,"restaurant",priorityTier=1,brandId="kudu")
+        val ordinary=FoodPlace("local-1","Local",24.7,46.6,"restaurant",priorityTier=3)
+        assertTrue(CourierRules.priorityHotspotPotentialScore(listOf(known),80.0)>
+            CourierRules.priorityHotspotPotentialScore(listOf(ordinary),80.0))
+        assertTrue(CourierRules.priorityHotspotScore(listOf(known),80.0,2_000.0)>
+            CourierRules.priorityHotspotScore(listOf(known),80.0,8_000.0))
+    }
+
     @Test fun themePreferenceSupportsAutomaticAndManualModes() {
         assertTrue(resolveDarkTheme("auto",5))
         assertTrue(!resolveDarkTheme("auto",12))
