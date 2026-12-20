@@ -68,6 +68,24 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
     }
 
+    @Test fun acceptsRemoteHotspotAndNavigationWorkflowsWithRequiredIds() {
+        val json = validPackage()
+        json.getJSONObject("workflows").put("preview-destination", JSONArray().put(
+            JSONObject().put("capability", "navigation.preview_route")
+                .put("arguments", JSONObject().put("destination_id", "cluster-123"))
+        ))
+        json.getJSONArray("screens").getJSONObject(0).getJSONArray("children")
+            .put(JSONObject().put("type", "button").put("id", "preview-destination-button")
+                .put("text", "Preview").put("action", "preview-destination"))
+        assertTrue(RemoteAppRuntime.parse(json, "digest").isSuccess)
+
+        val steps = JSONArray().put(
+            JSONObject().put("capability", "hotspots.select")
+                .put("arguments", JSONObject().put("cluster_id", "cluster-123"))
+        )
+        assertTrue(RemoteAppRuntime.parseWorkflowSteps(steps).isSuccess)
+    }
+
     @Test fun rejectsMissingRequiredArguments() {
         val json = validPackage()
         json.getJSONObject("workflows").put("open_map", JSONArray().put(
