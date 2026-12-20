@@ -114,8 +114,16 @@ object RemoteExperienceClient {
 
     fun rollback(context: Context, deviceToken: String): RemoteExperiencePackage? {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val payload = prefs.getString(LAST_GOOD, null) ?: return null
-        val signature = prefs.getString(LAST_GOOD_SIGNATURE, null) ?: return null
+        val payload = prefs.getString(LAST_GOOD, null)
+        val signature = prefs.getString(LAST_GOOD_SIGNATURE, null)
+        if (payload.isNullOrBlank() || signature.isNullOrBlank()) {
+            if (prefs.getBoolean(ACTIVATION_IN_PROGRESS, false) && !prefs.getBoolean(ACTIVE_HEALTHY, false)) {
+                prefs.edit().remove(ACTIVE).remove(ACTIVE_SIGNATURE).putInt(ACTIVE_VERSION, 0)
+                    .putBoolean(ACTIVATION_IN_PROGRESS, false).putBoolean(ACTIVE_HEALTHY, true).commit()
+                recordAudit(context, "fallback_to_builtin", 0, "")
+            }
+            return null
+        }
         val restored = verify(payload, signature, deviceToken, context) ?: return null
         val activePayload = prefs.getString(ACTIVE, null)
         val activeSignature = prefs.getString(ACTIVE_SIGNATURE, null)
