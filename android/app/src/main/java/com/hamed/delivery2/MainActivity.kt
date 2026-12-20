@@ -480,6 +480,7 @@ private fun HamedDriverApp() {
             // trigger a new route merely because the current target is now farther away.
             if(best!=null && old==null) {
                 target=best; route=null; targetArrivalAt=0L; dwellSecondsLeft=300
+                ClusterLearningStore.recordSelection(best.id)
                 lastAutoSwitch=now; status="تم اختيار أفضل تجمع قريب؛ جارٍ توجيهك"
             }
         }
@@ -736,6 +737,7 @@ private fun HamedDriverApp() {
                 if(targetArrivalAt>0L) {
                     dwellSecondsLeft=((CourierRules.WAIT_WITHOUT_ORDER_MS-(now-targetArrivalAt)).coerceAtLeast(0L)/1000L).toInt()
                     if(CourierRules.waitExpired(targetArrivalAt,now,orderActive)) {
+                        ClusterLearningStore.recordNegativeOutcome(selected.id)
                         excludedUntil=excludedUntil+(selected.id to CourierRules.exclusionUntil(now,false))
                         prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { it.value.toString() }).toString()).apply()
                         target=null;route=null;targetArrivalAt=0L;dwellSecondsLeft=300
@@ -848,6 +850,7 @@ private fun HamedDriverApp() {
                             routeRequestToken+=1;busy=false
                             val current=target
                             if(current!=null) {
+                                ClusterLearningStore.recordNegativeOutcome(current.id)
                                 excludedUntil=excludedUntil+(current.id to (System.currentTimeMillis()+CourierRules.MANUAL_EXCLUSION_MS))
                                 prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply()
                             }
@@ -918,7 +921,7 @@ private fun HamedDriverApp() {
                             Text(if(arabic) "الطلب مسجل · شارك رابط العميل من هنقرستيشن" else "Order active · share the customer link from HungerStation",color=White,fontSize=10.sp,modifier=Modifier.padding(horizontal=10.dp,vertical=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         else if(workActive && target!=null) TargetCard(target,clusters.size,autoMode,arabic,onNavigate={target?.let(::requestRoute)},onExclude={
-                            target?.let { excludedUntil=excludedUntil+(it.id to (CourierRules.exclusionUntil(System.currentTimeMillis(),true))); prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply();target=null;route=null;targetArrivalAt=0L;recalculate(setOf(it.id)) }
+                            target?.let { ClusterLearningStore.recordNegativeOutcome(it.id);excludedUntil=excludedUntil+(it.id to (CourierRules.exclusionUntil(System.currentTimeMillis(),true))); prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply();target=null;route=null;targetArrivalAt=0L;recalculate(setOf(it.id)) }
                         })
                         else if(workActive) Surface(color=Deep.copy(alpha=.90f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) {
                             Text(if(arabic) "جارٍ البحث عن أفضل تجمع في الرياض…" else "Finding the best Riyadh hotspot…",color=Cyan,fontSize=10.sp,modifier=Modifier.padding(horizontal=10.dp,vertical=7.dp))
@@ -933,7 +936,7 @@ private fun HamedDriverApp() {
                         else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))
                     },
                     onStopWork={routeRequestToken+=1;busy=false;externalNavigationActive=false;workActive=false;orderActive=false;prefs.edit().putBoolean("work_active",false).putBoolean("order_active",false).apply();target=null;route=null;clusters=emptyList();targetArrivalAt=0L;map?.let { clearRouteSources(it) };DriverLocation.stop(context);status=if(arabic) "تم إيقاف العمل" else "Work stopped"},
-                    onOrder={routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=true;prefs.edit().putBoolean("order_active",true).apply();route=null;target=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم تسجيل وصول الطلب؛ البحث متوقف حتى إنهاء التوصيل" else "Order received; hotspot search paused"},
+                    onOrder={target?.let { ClusterLearningStore.recordPositiveOutcome(it.id) };routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=true;prefs.edit().putBoolean("order_active",true).apply();route=null;target=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم تسجيل وصول الطلب؛ البحث متوقف حتى إنهاء التوصيل" else "Order received; hotspot search paused"},
                     onDelivered={routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=false;prefs.edit().putBoolean("order_active",false).apply();target=null;route=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم إنهاء التوصيل؛ يجري البحث عن تجمع جديد" else "Delivery complete; finding the next hotspot";recalculate()},
                     onManualSwitch={
                         routeRequestToken+=1;busy=false
