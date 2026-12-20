@@ -1871,6 +1871,20 @@ private fun HamedDriverApp() {
                             } ?: false
                             "map.fit_route" -> if(map!=null && route!=null) { runRemoteWorkflow("fit_route");true } else false
                             "hotspots.refresh" -> if(DriverLocation.current!=null) { recalculate(force=true);true } else false
+                            "hotspots.select" -> clusters.firstOrNull { it.id==args.optString("cluster_id") }?.let { selected ->
+                                target=selected
+                                map?.let { updateDestinationSource(it,selected) }
+                                status=if(arabic) "تم اختيار التجمع من الواجهة البعيدة" else "Hotspot selected from remote screen"
+                                true
+                            } ?: false
+                            "navigation.preview_route", "navigation.start_route" -> {
+                                val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                if(selected==null || DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_route")
+                                    true
+                                }
+                            }
                             "dashboard.open" -> { showPlaces=true;true }
                             "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
                                 if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
@@ -1953,6 +1967,20 @@ private fun HamedDriverApp() {
                             } ?: false
                             "map.fit_route" -> if(map!=null && route!=null) { runRemoteWorkflow("fit_route");true } else false
                             "hotspots.refresh" -> if(DriverLocation.current!=null) { recalculate(force=true);true } else false
+                            "hotspots.select" -> clusters.firstOrNull { it.id==args.optString("cluster_id") }?.let { selected ->
+                                target=selected
+                                map?.let { updateDestinationSource(it,selected) }
+                                status=if(arabic) "تم اختيار التجمع من الواجهة البعيدة" else "Hotspot selected from remote screen"
+                                true
+                            } ?: false
+                            "navigation.preview_route", "navigation.start_route" -> {
+                                val selected=clusters.firstOrNull { it.id==args.optString("destination_id") }
+                                if(selected==null || DriverLocation.current==null) false
+                                else {
+                                    requestRoute(selected,force=true,previewOnly=true,autoStartAfterPreview=capability=="navigation.start_route")
+                                    true
+                                }
+                            }
                             "dashboard.open" -> { showPlaces=true;true }
                             "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
                                 if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
