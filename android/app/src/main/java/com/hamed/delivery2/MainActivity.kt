@@ -113,6 +113,14 @@ private var Lime by mutableStateOf(Color(0xFF63F5C8))
 private object SharedIntentState { var url by mutableStateOf<String?>(null) }
 
 class MainActivity : ComponentActivity() {
+    @Volatile private var keepScreenOnForNavigation=false
+
+    fun setNavigationScreenAwake(enabled:Boolean) {
+        keepScreenOnForNavigation=enabled
+        if(enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun captureSharedIntent(incoming:Intent?) {
         if(incoming==null) return
         val raw=when(incoming.action) {
@@ -137,7 +145,6 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor=android.graphics.Color.TRANSPARENT
         window.navigationBarColor=android.graphics.Color.rgb(6,16,43)
         MapLibre.getInstance(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         DriverLocation.restore(this)
         setContent {
             var databaseReady by remember { mutableStateOf(false) }
@@ -158,7 +165,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onPause() { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); super.onPause() }
-    override fun onResume() { super.onResume(); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    override fun onResume() { super.onResume(); if(keepScreenOnForNavigation) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 }
 
 private object DriverLocation {
@@ -204,6 +211,8 @@ private fun HamedDriverApp() {
     var bridgePairBusy by remember { mutableStateOf(false) }
     var bridgePairError by remember { mutableStateOf<String?>(null) }
     var bridgeConnected by remember { mutableStateOf(false) }
+    var remoteConfig by remember { mutableStateOf(bridgeToken?.let { RemoteConfigClient.cached(context,it) }) }
+    var remoteConfigVerified by remember { mutableStateOf(remoteConfig!=null) }
     var showBridgePair by remember { mutableStateOf(bridgeToken.isNullOrBlank()) }
     var themeMode by remember { mutableStateOf(prefs.getString("theme_mode","auto") ?: "auto") }
     var isDarkTheme by remember { mutableStateOf(true) }
@@ -223,6 +232,11 @@ private fun HamedDriverApp() {
             Night=Color(0xFFF1F5FA);Deep=Color(0xFFFFFFFF);Blue=Color(0xFF075FC4)
             Cyan=Color(0xFF007F91);White=Color(0xFF17263A);Soft=Color(0xFF53657A);Lime=Color(0xFF16845F)
         }
+    }
+    DisposableEffect(workActive,orderActive,externalNavigationActive) {
+        val active=workActive || orderActive || externalNavigationActive
+        (context as? MainActivity)?.setNavigationScreenAwake(active)
+        onDispose { (context as? MainActivity)?.setNavigationScreenAwake(false) }
     }
     SideEffect {
         (context as? ComponentActivity)?.window?.let { window ->
@@ -250,8 +264,27 @@ private fun HamedDriverApp() {
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     var autoMode by remember { mutableStateOf(prefs.getBoolean("auto_mode",true)) }
+    var economyMode by remember { mutableStateOf(prefs.getBoolean("economy_mode",false)) }
     var followMe by remember { mutableStateOf(true) }
     var showPlaces by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var diagnosticEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var diagnosticsLoading by remember { mutableStateOf(false) }
+    var diagnosticsPaused by remember { mutableStateOf(GpsBlackBox.isPaused(context)) }
+    var learningPaused by remember { mutableStateOf(ClusterLearningStore.isPaused()) }
+    var confirmDiagnosticReset by remember { mutableStateOf(false) }
+    var replayPoints by remember { mutableStateOf(emptyList<Pair<Double,Double>>()) }
+    var replayIndex by remember { mutableIntStateOf(0) }
+    var replayTitle by remember { mutableStateOf("") }
+    var showReplayControls by remember { mutableStateOf(false) }
+    fun refreshDiagnostics() {
+        scope.launch {
+            diagnosticsLoading=true
+            diagnosticEvents=runCatching { withContext(Dispatchers.IO) { GpsBlackBox.readEvents(context, 500) } }.getOrDefault(emptyList())
+            diagnosticsPaused=GpsBlackBox.isPaused(context)
+            diagnosticsLoading=false
+        }
+    }
     var excludedUntil by remember {
         mutableStateOf(runCatching {
             val saved=JSONObject(prefs.getString("excluded_until","{}") ?: "{}")
@@ -276,15 +309,17 @@ private fun HamedDriverApp() {
     var routeProgress by remember { mutableStateOf<RouteProgress?>(null) }
     var routeProgressMeters by remember { mutableFloatStateOf(0f) }
     var routeGeneration by remember { mutableIntStateOf(0) }
+    var routeGeometryOnly by remember { mutableStateOf(false) }
     val gpsFix=DriverLocation.current
-    val motionAnimator=remember { ContinuousNavigationMotion() }
+    val navigationCore=remember { NavigationCoreV3() }
+    var navigationFrame by remember { mutableStateOf<NavigationFrameV3?>(null) }
     val routeMotionPath=remember(route) { route?.let { RouteMotionPath(it.coordinates) } }
     val latestGpsFix by rememberUpdatedState(gpsFix)
     val latestRoute by rememberUpdatedState(route)
-    val latestRouteMotionPath by rememberUpdatedState(routeMotionPath)
     val latestMap by rememberUpdatedState(map)
     val latestFollowMe by rememberUpdatedState(followMe)
     val latestNavigationActive by rememberUpdatedState(workActive || orderActive || externalNavigationActive)
+    val latestReplayPoints by rememberUpdatedState(replayPoints)
     var routeGeometryFrame by remember { mutableIntStateOf(0) }
     var routeUiDistance by remember(routeGeneration) { mutableFloatStateOf(0f) }
     val animatedRouteDistance=routeUiDistance
@@ -292,11 +327,15 @@ private fun HamedDriverApp() {
 
     // One frame-clock owns camera + marker motion. Per-frame coordinates are deliberately
     // kept out of Compose state so the entire screen is not recomposed 60 times per second.
+    val cameraMotionSmoother=remember { CameraMotionSmoother() }
+    var lastBlackBoxCameraAt by remember { mutableLongStateOf(0L) }
+    var lastBlackBoxHealthAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(routeGeneration,DriverLocation.tracking) {
         var lastMarkerFrame=0L
         var lastGeometryFrame=0L
         var lastUiFrame=0L
-        var lastCameraFixTime=Long.MIN_VALUE
+        var cameraMap:MapLibreMap?=null
+        var cameraFrameTime=0L
         while(true) {
             withFrameNanos { frameNanos ->
                 val nowElapsed=SystemClock.elapsedRealtime()
@@ -304,28 +343,19 @@ private fun HamedDriverApp() {
                 val activeRoute=latestRoute
                 val fix=latestGpsFix
                 val activeMap=latestMap
+                var desiredCameraPoint:Pair<Double,Double>?=null
+                var desiredCameraHeading=0f
+                var desiredCameraSpeed=0f
                 if(activeRoute!=null) {
-                    val path=latestRouteMotionPath
-                    if(path!=null) {
-                        val motion=motionAnimator.frame(nowElapsed)
-                        val distance=motion.distanceAlongMeters.coerceIn(0.0,path.lengthMeters)
-                        val point=path.progressAtDistance(distance).point
-                        val speed=(fix?.speed ?: 0f).coerceIn(0f,45f)
-                        val heading=path.adaptiveBearing(distance,speed,motion.heading)
-                        // Let MapLibre's native camera animator interpolate between accepted
-                        // GPS targets. Calling moveCamera on every frame bypassed its
-                        // easing and caused visible micro-stutters, especially while turning.
-                        if(activeMap!=null && latestFollowMe && fix!=null && fix.time!=lastCameraFixTime) {
-                            val current=activeMap.cameraPosition
-                            activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder(current)
-                                    .target(LatLng(point.first,point.second))
-                                    .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
-                                    .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                    .bearing((((heading%360f)+360f)%360f).toDouble())
-                                    .build()
-                            ),780)
-                            lastCameraFixTime=fix.time
+                    val motion=navigationCore.frame(nowElapsed)
+                    val distance=motion.distanceAlongM.coerceIn(0.0,activeRoute.distanceMeters)
+                    val point=motion.point.lat to motion.point.lon
+                    val heading=motion.bearingDeg.toFloat()
+                    if(activeRoute.coordinates.size >= 2) {
+                        if(activeMap!=null && latestFollowMe) {
+                            desiredCameraPoint=point
+                            desiredCameraHeading=heading
+                            desiredCameraSpeed=fix?.speed ?: 0f
                         }
                         if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
                             updateUserSourceFrame(activeMap,point.first,point.second,heading)
@@ -348,22 +378,55 @@ private fun HamedDriverApp() {
                     val speed=fix.speed.coerceIn(0f,45f)
                     val point=projectGpsCoordinate(fix.latitude,fix.longitude,fix.bearing,speed*age)
                     val heading=fix.bearing
-                    if(activeMap!=null && latestFollowMe && fix.time!=lastCameraFixTime) {
-                        val current=activeMap.cameraPosition
-                        activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder(current)
-                                .target(LatLng(point.first,point.second))
-                                .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
-                                .tilt(if(latestNavigationActive) 52.0 else current.tilt)
-                                .bearing((((heading%360f)+360f)%360f).toDouble())
-                                .build()
-                        ),780)
-                        lastCameraFixTime=fix.time
+                    if(activeMap!=null && latestFollowMe) {
+                        desiredCameraPoint=point
+                        desiredCameraHeading=heading
+                        desiredCameraSpeed=fix.speed
                     }
                     if(activeMap!=null && frameNanos-lastMarkerFrame>=20_000_000L) {
                         updateUserSourceFrame(activeMap,point.first,point.second,heading)
                         lastMarkerFrame=frameNanos
                     }
+                }
+                // Drive the camera from the display frame clock, not restarted native animations.
+                // This gives translation and rotation one continuous, time-based interpolation.
+                if(activeMap!=null && latestFollowMe && desiredCameraPoint!=null) {
+                    if(cameraMap!==activeMap) {
+                        val initial=activeMap.cameraPosition.target ?: LatLng(desiredCameraPoint!!.first,desiredCameraPoint!!.second)
+                        cameraMotionSmoother.reset(GeoPointV3(initial.latitude,initial.longitude),activeMap.cameraPosition.bearing)
+                        cameraMap=activeMap
+                        cameraFrameTime=nowElapsed
+                    }
+                    val pose=cameraMotionSmoother.update(
+                        GeoPointV3(desiredCameraPoint!!.first,desiredCameraPoint!!.second),
+                        desiredCameraHeading.toDouble(),
+                        nowElapsed,
+                        desiredCameraSpeed.toDouble()
+                    )
+                    val current=activeMap.cameraPosition
+                    activeMap.moveCamera(org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(current)
+                            .target(LatLng(pose.point.lat,pose.point.lon))
+                            .zoom(if(latestNavigationActive) maxOf(current.zoom,17.4) else current.zoom)
+                            .tilt(if(latestNavigationActive) 52.0 else current.tilt)
+                            .bearing(pose.bearingDeg)
+                            .build()
+                    ))
+                    cameraFrameTime=nowElapsed
+                    if(nowWall-lastBlackBoxCameraAt>=1000L) {
+                        GpsBlackBox.recordNavigationEvent(context, "camera_pose", JSONObject()
+                            .put("latitude", pose.point.lat).put("longitude", pose.point.lon)
+                            .put("bearing_deg", pose.bearingDeg).put("zoom", current.zoom)
+                            .put("tilt", current.tilt).put("follow_mode", latestFollowMe))
+                        lastBlackBoxCameraAt=nowWall
+                    }
+                }
+                if(nowWall-lastBlackBoxHealthAt>=60_000L) {
+                    GpsBlackBox.recordNavigationEvent(context, "app_health", JSONObject()
+                        .put("event", "runtime_heartbeat").put("tracking", DriverLocation.tracking)
+                        .put("navigating", latestNavigationActive).put("bridge_connected", HamedBridgeClient.connected)
+                        .put("diagnostics_paused", GpsBlackBox.isPaused(context)))
+                    lastBlackBoxHealthAt=nowWall
                 }
             }
         }
@@ -434,6 +497,7 @@ private fun HamedDriverApp() {
             // trigger a new route merely because the current target is now farther away.
             if(best!=null && old==null) {
                 target=best; route=null; targetArrivalAt=0L; dwellSecondsLeft=300
+                ClusterLearningStore.recordSelection(best.id)
                 lastAutoSwitch=now; status="تم اختيار أفضل تجمع قريب؛ جارٍ توجيهك"
             }
         }
@@ -441,40 +505,51 @@ private fun HamedDriverApp() {
     fun requestRoute(destination:RestaurantCluster,force:Boolean=false) {
         val loc=DriverLocation.current ?: run { error="حدد موقعك أولاً"; return }
         val now=System.currentTimeMillis()
-        if(busy || (!force && now-lastRouteAttempt<5000L)) return
+        if((busy && !force) || (!force && now-lastRouteAttempt<5000L)) return
         lastRouteAttempt=now
         routeRequestToken += 1
         val requestToken=routeRequestToken
-        val forwardBearing=route?.let { routeBearingAtDistance(it.coordinates,routeProgressMeters.toDouble(),loc.bearing) }
-        val gpsBearing=loc.bearing.takeIf { loc.hasBearing() && loc.hasSpeed() && loc.speed>1.5f }
-        val bearingAligned=gpsBearing!=null && forwardBearing!=null && abs(((gpsBearing-forwardBearing+540f)%360f)-180f)<90f
-        val initialBearing=if(bearingAligned) gpsBearing else forwardBearing ?: gpsBearing
-        routeGeneration+=1;routeProgress=null;routeProgressMeters=0f;routeUiDistance=0f;routeIndex=0
-        motionAnimator.reset(0.0,loc.speed,loc.bearing,SystemClock.elapsedRealtime())
         val destinationChanged=target?.id!=destination.id
+        val keepExistingMapState=route!=null && !destinationChanged
+        routeGeometryOnly=keepExistingMapState
         target=destination
         if(destinationChanged) { targetArrivalAt=0L;dwellSecondsLeft=300 }
-        busy=true; error=null; route=null; spokenInstructionIndex=-1
+        // Keep the currently displayed route and active navigation core alive while
+        // the replacement is calculated. A failed/stale request must not blank the map.
+        busy=true; error=null
         scope.launch {
             try {
-                val calculated=RiyadhRouter.route(loc.latitude,loc.longitude,destination.latitude,destination.longitude,english=!arabic,startBearing=initialBearing)
+                val bundle=RiyadhRoutingProviderV3.buildRoute(
+                    loc.toNavigationFixV3(),GeoPointV3(destination.latitude,destination.longitude),english=!arabic
+                )
                 if(requestToken==routeRequestToken && target?.id==destination.id && (workActive || orderActive || externalNavigationActive)) {
                     val currentFix=DriverLocation.current ?: loc
-                    val initialMatch=matchForwardRouteProgress(calculated.coordinates,currentFix.latitude,currentFix.longitude)
-                    val initialPath=RouteMotionPath(calculated.coordinates)
-                    val initialHeading=initialPath.adaptiveBearing(initialMatch.distanceAlongMeters,currentFix.speed,currentFix.bearing)
-                    val progressNow=System.currentTimeMillis()
-                    val motionNow=SystemClock.elapsedRealtime()
-                    routeProgress=initialMatch.copy(timeMillis=progressNow)
-                    routeProgressMeters=initialMatch.distanceAlongMeters.toFloat()
-                    routeUiDistance=initialMatch.distanceAlongMeters.toFloat()
-                    motionAnimator.reset(initialMatch.distanceAlongMeters,currentFix.speed,initialHeading,motionNow)
-                    route=calculated
+                    val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
+                    GpsBlackBox.recordNavigationEvent(context, "route_changed", JSONObject()
+                        .put("provider", bundle.roadRoute.provider).put("distance_m", bundle.roadRoute.distanceM)
+                        .put("duration_s", bundle.roadRoute.durationS)
+                        .put("point_count", bundle.roadRoute.points.size)
+                        .put("destination_lat", destination.latitude).put("destination_lon", destination.longitude)
+                        .put("route", JSONArray().also { arr ->
+                            val pts=bundle.roadRoute.points
+                            val stride=maxOf(1,pts.size/400)
+                            pts.forEachIndexed { index, point ->
+                                if(index%stride==0 || index==pts.lastIndex) arr.put(JSONArray().put(point.lat).put(point.lon))
+                            }
+                        }))
+                    navigationFrame=initialFrame
+                    val initialMatch=routeProgressAtDistance(bundle.displayPlan.coordinates,initialFrame.distanceAlongM)
+                        .copy(deviationMeters=initialFrame.lateralErrorM,timeMillis=System.currentTimeMillis())
+                    routeProgress=initialMatch
+                    routeProgressMeters=initialFrame.distanceAlongM.toFloat()
+                    routeUiDistance=initialFrame.distanceAlongM.toFloat()
+                    route=bundle.displayPlan
                     routeIndex=initialMatch.segmentIndex
+                    spokenInstructionIndex=-1
                     status=if(arabic) {
-                        if(calculated.alternatives.isNotEmpty()) "تم العثور على مسار أمامي و${calculated.alternatives.size} مسارات بديلة" else "تم حساب المسار الأمامي"
+                        if(bundle.alternatives.isNotEmpty()) "تم حساب المسار عبر محرك V3 · بدائل: ${bundle.alternatives.size}" else "تم حساب المسار عبر محرك V3"
                     } else {
-                        if(calculated.alternatives.isNotEmpty()) "Forward route found with ${calculated.alternatives.size} alternatives" else "Forward route calculated"
+                        if(bundle.alternatives.isNotEmpty()) "V3 route calculated · alternatives: ${bundle.alternatives.size}" else "V3 route calculated"
                     }
                 }
             } catch(e:Exception) {
@@ -485,11 +560,12 @@ private fun HamedDriverApp() {
         }
     }
 
-
     val latestBridgeHandler by rememberUpdatedState<(JSONObject) -> Unit>({ message ->
         val commandId=message.optString("id")
         val action=message.optString("action")
         val payload=message.optJSONObject("payload") ?: JSONObject()
+        GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
+            .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
             "draw_route", "route_preview" -> {
                 val lat=payload.optDouble("latitude",payload.optDouble("lat",Double.NaN))
@@ -506,12 +582,41 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledge(commandId,false,if(DriverLocation.current==null) "Location permission/fix required" else "Invalid destination coordinates")
                 }
             }
+            "fit_route" -> {
+                val activeMap=map
+                val activeRoute=route
+                if(activeMap==null || activeRoute==null || activeRoute.coordinates.size<2) {
+                    HamedBridgeClient.acknowledge(commandId,false,"Active route geometry or map is unavailable")
+                } else {
+                    runCatching {
+                        val current=DriverLocation.current?.let { it.latitude to it.longitude }
+                        val extent=RouteOverviewBoundsCalculator.calculate(activeRoute.coordinates,current)
+                            ?: error("Active route geometry is invalid or incomplete")
+                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                            .include(LatLng(extent.south,extent.west))
+                            .include(LatLng(extent.north,extent.east))
+                            .build()
+                        // Camera-only overview: route, destination, GPS position and navigation core remain untouched.
+                        followMe=false
+                        GpsBlackBox.recordNavigationEvent(context, "camera_overview", JSONObject()
+                            .put("action", "fit_route").put("follow_mode", false)
+                            .put("route_point_count", activeRoute.coordinates.size))
+                        activeMap.animateCamera(
+                            org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,72,112,72,240)
+                        )
+                    }.onSuccess {
+                        HamedBridgeClient.acknowledge(commandId,true,"Full route overview requested; follow mode paused")
+                    }.onFailure {
+                        HamedBridgeClient.acknowledge(commandId,false,"Could not fit active route: ${it.message ?: "camera error"}")
+                    }
+                }
+            }
             "recenter_map" -> {
                 val loc=DriverLocation.current
                 if(loc!=null) {
                     followMe=true
                     map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(loc.latitude,loc.longitude),16.0))
-                    HamedBridgeClient.acknowledge(commandId,true,"Map recentered")
+                    HamedBridgeClient.acknowledge(commandId,true,"Map follow mode resumed")
                 } else HamedBridgeClient.acknowledge(commandId,false,"Current location unavailable")
             }
             "show_dashboard" -> {
@@ -522,6 +627,24 @@ private fun HamedDriverApp() {
             else -> HamedBridgeClient.acknowledge(commandId,false,"Unsupported command")
         }
     })
+    LaunchedEffect(bridgeToken) {
+        val token=bridgeToken
+        if(token.isNullOrBlank()) {
+            remoteConfig=null
+            remoteConfigVerified=false
+            return@LaunchedEffect
+        }
+        remoteConfig=withContext(Dispatchers.IO) { RemoteConfigClient.cached(context,token) }
+        remoteConfigVerified=remoteConfig!=null
+        while(true) {
+            val fresh=withContext(Dispatchers.IO) { RemoteConfigClient.fetch(context,token) }
+            if(fresh!=null) {
+                remoteConfig=fresh
+                remoteConfigVerified=true
+            }
+            kotlinx.coroutines.delay(15*60*1000L)
+        }
+    }
     DisposableEffect(bridgeToken) {
         val token=bridgeToken
         if(!token.isNullOrBlank()) HamedBridgeClient.connect(context,token) { latestBridgeHandler(it) }
@@ -548,6 +671,7 @@ private fun HamedDriverApp() {
             }
         }
     }
+
     fun downloadOfflineArea() {
         val loc=DriverLocation.current ?: run { error="حدد موقعك قبل حفظ الخريطة"; return }
         val connectivity=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -648,6 +772,7 @@ private fun HamedDriverApp() {
                 if(targetArrivalAt>0L) {
                     dwellSecondsLeft=((CourierRules.WAIT_WITHOUT_ORDER_MS-(now-targetArrivalAt)).coerceAtLeast(0L)/1000L).toInt()
                     if(CourierRules.waitExpired(targetArrivalAt,now,orderActive)) {
+                        ClusterLearningStore.recordNegativeOutcome(selected.id)
                         excludedUntil=excludedUntil+(selected.id to CourierRules.exclusionUntil(now,false))
                         prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { it.value.toString() }).toString()).apply()
                         target=null;route=null;targetArrivalAt=0L;dwellSecondsLeft=300
@@ -664,19 +789,14 @@ private fun HamedDriverApp() {
         val loc=DriverLocation.current ?: return@LaunchedEffect
         recalculate()
         route?.let { r ->
-            val matched=matchForwardRouteProgress(r.coordinates,loc.latitude,loc.longitude,routeProgress)
-            val progress=stabilizeForwardRouteProgress(r.coordinates,routeProgress,matched,loc.speed,loc.accuracy,loc.time)
+            val frame=navigationCore.update(loc.toNavigationFixV3())
+            navigationFrame=frame
+            val progress=routeProgressAtDistance(r.coordinates,frame.distanceAlongM)
+                .copy(deviationMeters=frame.lateralErrorM,timeMillis=loc.time)
             routeProgress=progress
             routeIndex=progress.segmentIndex
-            routeProgressMeters=progress.distanceAlongMeters.toFloat()
-            // All visible navigation consumers are driven from the same accepted,
-            // monotonic route progress. Do not feed the raw map-match candidate into the
-            // predictor: doing so lets a noisy forward match pull the hidden position
-            // ahead of the confirmed progress and can make the route appear to jump.
-            val motionDistance=progress.distanceAlongMeters
-            val heading=routeMotionPath?.adaptiveBearing(motionDistance,loc.speed,if(loc.hasBearing()) loc.bearing else 0f)
-                ?: routeBearingAtDistance(r.coordinates,motionDistance,if(loc.hasBearing()) loc.bearing else 0f)
-            motionAnimator.updateFix(motionDistance,loc.speed,heading,SystemClock.elapsedRealtime())
+            routeProgressMeters=frame.distanceAlongM.toFloat()
+            routeUiDistance=frame.distanceAlongM.toFloat()
 
             val next=r.instructions.firstOrNull { it.atRouteIndex>=routeIndex && it.atRouteIndex>spokenInstructionIndex }
             val distanceAhead=next?.let { routeDistanceToInstruction(r,routeProgressMeters.toDouble(),it) }
@@ -689,15 +809,19 @@ private fun HamedDriverApp() {
                     if(result==TextToSpeech.SUCCESS) spokenInstructionIndex=next.atRouteIndex
                 }
             }
-            val deviation=maxOf(nearestRouteDistance(r.coordinates,loc.latitude,loc.longitude),progress.deviationMeters)
-            offRouteCount=if(deviation>OffRouteRules.CONSECUTIVE_DEVIATION_METERS && loc.accuracy<=35f) offRouteCount+1 else 0
             val now=System.currentTimeMillis()
-            if(OffRouteRules.shouldReroute(deviation,loc.accuracy.toDouble(),offRouteCount,now-lastRerouteAt) && !busy) {
-                lastRerouteAt=now;offRouteCount=0;status=if(arabic) "انحراف عن المسار؛ إعادة التوجيه الآن" else "Off route — recalculating now"
+            if(frame.phase==NavigationPhaseV3.REROUTE_REQUIRED && !busy && now-lastRerouteAt>=5000L) {
+                lastRerouteAt=now
+                status=if(arabic) "اكتُشف الانحراف؛ يجري إنشاء مسار جديد من موقعك الحالي" else "Off route detected; recalculating from your current location"
                 target?.let { requestRoute(it,force=true) }
+            } else if(frame.phase==NavigationPhaseV3.LOCATION_UNRELIABLE) {
+                status=if(arabic) "إشارة GPS ضعيفة؛ ننتظر قراءة أدق قبل تعديل المسار" else "GPS accuracy is poor; waiting for a better fix"
             }
         }
         target?.let { active -> if((workActive && !orderActive || externalNavigationActive) && route==null && !busy && DriverLocation.tracking) requestRoute(active) }
+    }
+    LaunchedEffect(replayPoints,replayIndex,map,mapStyleDarkMode) {
+        map?.let { activeMap -> if(replayPoints.size>1) updateReplaySources(activeMap,replayPoints,replayIndex) }
     }
     DisposableEffect(map) {
         val activeMap=map
@@ -750,13 +874,24 @@ private fun HamedDriverApp() {
                     LaunchedEffect(clusters,map,DriverLocation.current,orderActive,workActive) { map?.let { updateClusterSource(it,if(orderActive || !workActive) emptyList() else clusters,DriverLocation.current,3000.0) } }
                     LaunchedEffect(target,map) { map?.let { updateDestinationSource(it,target) } }
                     LaunchedEffect(route,map,routeGeometryFrame,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeStatic=false) else clearRouteSources(m) } }
-                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false) } }
+                    LaunchedEffect(route,map,target,mapStyleDarkMode,routeIndex,routeGeometryOnly,orderActive,workActive,externalNavigationActive) { map?.let { m -> if(route!=null && (workActive || orderActive || externalNavigationActive)) updateRouteSources(m,route!!,predictedDisplayDistance,target,routeMotionPath,includeProgress=false,includeStatic=!routeGeometryOnly) } }
 
                     Column(Modifier.align(Alignment.TopEnd).padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp),horizontalAlignment=Alignment.End) {
+                        GlowButton("eco",if(arabic) (if(economyMode) "إيقاف وضع التوفير" else "وضع توفير الموارد") else (if(economyMode) "Disable economy mode" else "Economy mode")) {
+                            economyMode=!economyMode
+                            prefs.edit().putBoolean("economy_mode",economyMode).apply()
+                            if(DriverLocation.tracking) DriverLocation.start(context)
+                            status=if(arabic) (if(economyMode) "تم تفعيل توفير الطاقة؛ تحديث GPS أبطأ" else "تم إيقاف وضع التوفير؛ GPS بالدقة المعتادة") else (if(economyMode) "Economy mode enabled; lower GPS sampling rate" else "Economy mode disabled; normal GPS sampling")
+                        }
+                        GlowButton("⌁",if(arabic) "تشخيص الصندوق الأسود" else "Black Box diagnostics") {
+                            showDiagnostics=true
+                            refreshDiagnostics()
+                        }
                         if(workActive && !orderActive) GlowButton("⇄",if(arabic) "تبديل التجمع" else "Switch hotspot") {
                             routeRequestToken+=1;busy=false
                             val current=target
                             if(current!=null) {
+                                ClusterLearningStore.recordNegativeOutcome(current.id)
                                 excludedUntil=excludedUntil+(current.id to (System.currentTimeMillis()+CourierRules.MANUAL_EXCLUSION_MS))
                                 prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply()
                             }
@@ -784,6 +919,24 @@ private fun HamedDriverApp() {
                             }
                         }
                     }
+                    if(showReplayControls && replayPoints.size>1) Surface(
+                        color=Deep.copy(alpha=.96f),shape=RoundedCornerShape(16.dp),
+                        modifier=Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max=300.dp)
+                    ) {
+                        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Text((if(arabic) "إعادة تشغيل جلسة GPS · " else "GPS session replay · ")+replayTitle,color=Cyan,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                            Text("${replayIndex+1} / ${replayPoints.size}",color=White,fontSize=10.sp)
+                            Slider(value=replayIndex.toFloat(),onValueChange={replayIndex=it.toInt().coerceIn(0,replayPoints.lastIndex)},
+                                valueRange=0f..replayPoints.lastIndex.toFloat(),steps=(replayPoints.size-2).coerceAtLeast(0))
+                            TextButton(onClick={
+                                showReplayControls=false
+                                replayPoints=emptyList()
+                                map?.style?.getSourceAs<GeoJsonSource>("hamed-replay")?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+                                map?.style?.getSourceAs<GeoJsonSource>("hamed-replay-cursor")?.setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+                                followMe=true
+                            }) { Text(if(arabic) "إنهاء إعادة العرض" else "Exit replay") }
+                        }
+                    }
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(offlineStatus.isNotBlank()) Surface(color=Deep.copy(alpha=.94f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) { Text(offlineStatus,color=if(offlineBusy)Cyan else Lime,fontSize=10.sp,modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp)) }
                         if(pendingExternalDestination!=null) Surface(color=Deep.copy(alpha=.97f),shape=RoundedCornerShape(18.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.7f)),shadowElevation=12.dp) {
@@ -809,7 +962,7 @@ private fun HamedDriverApp() {
                             Text(if(arabic) "الطلب مسجل · شارك رابط العميل من هنقرستيشن" else "Order active · share the customer link from HungerStation",color=White,fontSize=10.sp,modifier=Modifier.padding(horizontal=10.dp,vertical=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         else if(workActive && target!=null) TargetCard(target,clusters.size,autoMode,arabic,onNavigate={target?.let(::requestRoute)},onExclude={
-                            target?.let { excludedUntil=excludedUntil+(it.id to (CourierRules.exclusionUntil(System.currentTimeMillis(),true))); prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply();target=null;route=null;targetArrivalAt=0L;recalculate(setOf(it.id)) }
+                            target?.let { ClusterLearningStore.recordNegativeOutcome(it.id);excludedUntil=excludedUntil+(it.id to (CourierRules.exclusionUntil(System.currentTimeMillis(),true))); prefs.edit().putString("excluded_until",JSONObject(excludedUntil.mapValues { e -> e.value.toString() }).toString()).apply();target=null;route=null;targetArrivalAt=0L;recalculate(setOf(it.id)) }
                         })
                         else if(workActive) Surface(color=Deep.copy(alpha=.90f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) {
                             Text(if(arabic) "جارٍ البحث عن أفضل تجمع في الرياض…" else "Finding the best Riyadh hotspot…",color=Cyan,fontSize=10.sp,modifier=Modifier.padding(horizontal=10.dp,vertical=7.dp))
@@ -824,7 +977,7 @@ private fun HamedDriverApp() {
                         else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))
                     },
                     onStopWork={routeRequestToken+=1;busy=false;externalNavigationActive=false;workActive=false;orderActive=false;prefs.edit().putBoolean("work_active",false).putBoolean("order_active",false).apply();target=null;route=null;clusters=emptyList();targetArrivalAt=0L;map?.let { clearRouteSources(it) };DriverLocation.stop(context);status=if(arabic) "تم إيقاف العمل" else "Work stopped"},
-                    onOrder={routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=true;prefs.edit().putBoolean("order_active",true).apply();route=null;target=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم تسجيل وصول الطلب؛ البحث متوقف حتى إنهاء التوصيل" else "Order received; hotspot search paused"},
+                    onOrder={target?.let { ClusterLearningStore.recordPositiveOutcome(it.id) };routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=true;prefs.edit().putBoolean("order_active",true).apply();route=null;target=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم تسجيل وصول الطلب؛ البحث متوقف حتى إنهاء التوصيل" else "Order received; hotspot search paused"},
                     onDelivered={routeRequestToken+=1;busy=false;externalNavigationActive=false;orderActive=false;prefs.edit().putBoolean("order_active",false).apply();target=null;route=null;targetArrivalAt=0L;map?.let { clearRouteSources(it) };status=if(arabic) "تم إنهاء التوصيل؛ يجري البحث عن تجمع جديد" else "Delivery complete; finding the next hotspot";recalculate()},
                     onManualSwitch={
                         routeRequestToken+=1;busy=false
@@ -839,6 +992,161 @@ private fun HamedDriverApp() {
                 )
                 Text("OpenFreeMap · © OpenStreetMap contributors · Overture Maps Foundation · ODbL",color=Soft.copy(alpha=.7f),fontSize=9.sp,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
             }
+            if(showDiagnostics) Dialog(onDismissRequest={showDiagnostics=false}) {
+                Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth().heightIn(max=680.dp)) {
+                    Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text(if(arabic) "الصندوق الأسود والتشخيص" else "Black Box diagnostics",color=White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                        Text(
+                            if(arabic) "السجلات مشفرة ومحفوظة محلياً فقط. لا يتم جمع الصوت أو الرسائل أو محتوى التطبيقات الأخرى." else "Events are encrypted and stored locally only. Audio, messages and other-app content are not collected.",
+                            color=Soft,fontSize=11.sp
+                        )
+                        Text(
+                            if(diagnosticsPaused) (if(arabic) "التسجيل متوقف مؤقتاً" else "Recording paused")
+                            else (if(arabic) "التسجيل يعمل · ${diagnosticEvents.size} حدث مقروء" else "Recording active · ${diagnosticEvents.size} events read"),
+                            color=if(diagnosticsPaused) Color(0xFFFFC36B) else Lime,fontSize=12.sp
+                        )
+                        Text(
+                            (if(arabic) "أحداث تعذر حفظها: " else "Events not recorded: ")+GpsBlackBox.droppedEventCount(),
+                            color=if(GpsBlackBox.droppedEventCount()>0) Color(0xFFFFC36B) else Soft,fontSize=9.sp
+                        )
+                        Text(
+                            if(remoteConfigVerified) {
+                                if(arabic) "إعدادات Render الموقعة: إصدار ${remoteConfig?.optInt("config_version",0) ?: 0}" else "Signed Render config: version ${remoteConfig?.optInt("config_version",0) ?: 0}"
+                            } else {
+                                if(arabic) "إعدادات Render غير متاحة؛ يعمل التطبيق بآخر إعداد محلي آمن" else "Render config unavailable; using safe local defaults"
+                            },
+                            color=if(remoteConfigVerified) Cyan else Soft,fontSize=10.sp
+                        )
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            Button(onClick={
+                                diagnosticsPaused=!diagnosticsPaused
+                                GpsBlackBox.setPaused(context,diagnosticsPaused)
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(diagnosticsPaused) (if(arabic) "استئناف التسجيل" else "Resume") else (if(arabic) "إيقاف مؤقت" else "Pause"))
+                            }
+                            OutlinedButton(onClick={refreshDiagnostics()},modifier=Modifier.weight(1f),enabled=!diagnosticsLoading) {
+                                Text(if(diagnosticsLoading) (if(arabic) "جارٍ القراءة..." else "Loading...") else (if(arabic) "تحديث السجلات" else "Refresh"))
+                            }
+                        }
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick={
+                                learningPaused=!learningPaused
+                                ClusterLearningStore.setPaused(learningPaused)
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(learningPaused) (if(arabic) "استئناف التعلم" else "Resume learning") else (if(arabic) "إيقاف التعلم" else "Pause learning"))
+                            }
+                            OutlinedButton(onClick={
+                                ClusterLearningStore.reset()
+                                learningPaused=ClusterLearningStore.isPaused()
+                            },modifier=Modifier.weight(1f)) {
+                                Text(if(arabic) "تصفير التعلم" else "Reset learning")
+                            }
+                        }
+                        val latestAnomaly=diagnosticEvents.lastOrNull { it.optString("type")=="gps_anomaly" }
+                        val latestAdvice=latestAnomaly?.optJSONObject("details")?.optString("code")?.let { GpsDiagnosticAdvisor.advice(it) }
+                        if(latestAdvice!=null) Surface(color=Night.copy(alpha=.65f),shape=RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Cyan.copy(alpha=.35f))) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                Text((if(arabic) "اقتراح تشخيصي · " else "Diagnostic suggestion · ")+latestAdvice.title,color=Cyan,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                                Text(latestAdvice.action,color=White,fontSize=10.sp)
+                                Text((if(arabic) "الثقة " else "Confidence ")+String.format(Locale.US,"%.0f%%",latestAdvice.confidence*100)+(if(latestAdvice.reversible) (if(arabic) " · قابل للتراجع" else " · reversible") else ""),
+                                    color=Soft,fontSize=9.sp)
+                            }
+                        }
+                        val counts=diagnosticEvents.groupingBy { it.optString("type","unknown") }.eachCount()
+                        Text(if(arabic) "ملخص الأحداث: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" }
+                            else "Event summary: " + counts.entries.sortedByDescending { it.value }.take(6).joinToString(" · ") { "${it.key}: ${it.value}" },
+                            color=Cyan,fontSize=10.sp)
+                        LazyColumn(Modifier.weight(1f,true),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            items(diagnosticEvents.takeLast(30).asReversed(),key={it.optString("session")+"-"+it.optLong("sequence")}) { event ->
+                                Surface(color=Night.copy(alpha=.55f),shape=RoundedCornerShape(10.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(9.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                        Text("${event.optString("type")}  #${event.optLong("sequence")}",color=White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
+                                        val details=event.optJSONObject("details")
+                                        val detail=event.optString("reason").takeIf { it.isNotBlank() }
+                                            ?: details?.optString("detail")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("code")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("event").orEmpty()
+                                        Text(detail,color=Soft,fontSize=10.sp,maxLines=2)
+                                        Text(event.optLong("event_time_ms").let { if(it>0) java.text.DateFormat.getTimeInstance().format(java.util.Date(it)) else "" },color=Soft.copy(alpha=.7f),fontSize=9.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement=Arrangement.spacedBy(7.dp),modifier=Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                Button(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="navigation_match" }
+                                        .mapNotNull { event ->
+                                            val d=event.optJSONObject("details") ?: return@mapNotNull null
+                                            val lat=d.optDouble("matched_lat",Double.NaN)
+                                            val lon=d.optDouble("matched_lon",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "الموقع المطابق للطريق" else "Road-matched positions"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                    }
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="navigation_match" }>=2) {
+                                    Text(if(arabic) "عرض المسار المطابق" else "Replay matched")
+                                }
+                                OutlinedButton(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="gps_raw_fix" }
+                                        .mapNotNull { event ->
+                                            val lat=event.optDouble("latitude",Double.NaN);val lon=event.optDouble("longitude",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "نقاط GPS الخام" else "Raw GPS fixes"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                    }
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="gps_raw_fix" }>=2) {
+                                    Text(if(arabic) "عرض GPS الخام" else "Replay raw GPS")
+                                }
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick={
+                                    val points=diagnosticEvents.filter { it.optString("type")=="gps_filtered_fix" }
+                                        .mapNotNull { event ->
+                                            val lat=event.optDouble("latitude",Double.NaN);val lon=event.optDouble("longitude",Double.NaN)
+                                            if(lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                                        }
+                                    if(points.size>=2) {
+                                        replayPoints=points;replayIndex=points.lastIndex;replayTitle=if(arabic) "نقاط GPS المُفلترة" else "Filtered GPS fixes"
+                                        showReplayControls=true;showDiagnostics=false;followMe=false
+                                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.first,it.second)) } }.build()
+                                        map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngBounds(bounds,64,96,64,220))
+                                    }
+                                },modifier=Modifier.weight(1f),enabled=diagnosticEvents.count { it.optString("type")=="gps_filtered_fix" }>=2) {
+                                    Text(if(arabic) "عرض GPS المُفلتر" else "Replay filtered GPS")
+                                }
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                                OutlinedButton(onClick={confirmDiagnosticReset=true},modifier=Modifier.weight(1f)) {
+                                    Text(if(arabic) "مسح السجلات" else "Erase logs")
+                                }
+                                TextButton(onClick={showDiagnostics=false},modifier=Modifier.weight(1f)) {
+                                    Text(if(arabic) "إغلاق" else "Close")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if(confirmDiagnosticReset) AlertDialog(
+                onDismissRequest={confirmDiagnosticReset=false},
+                title={Text(if(arabic) "مسح سجلات التشخيص؟" else "Erase diagnostic logs?")},
+                text={Text(if(arabic) "سيتم حذف سجل الصندوق الأسود المحفوظ على هذا الهاتف نهائياً." else "This permanently deletes the local Black Box log from this phone.")},
+                confirmButton={TextButton(onClick={
+                    GpsBlackBox.reset(context)
+                    diagnosticEvents=emptyList()
+                    confirmDiagnosticReset=false
+                }) { Text(if(arabic) "مسح" else "Erase") }},
+                dismissButton={TextButton(onClick={confirmDiagnosticReset=false}) { Text(if(arabic) "إلغاء" else "Cancel") }}
+            )
             if(showBridgePair) Dialog(onDismissRequest={ if(!bridgeToken.isNullOrBlank()) showBridgePair=false }) {
                 Surface(shape=RoundedCornerShape(24.dp),color=Deep,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -877,6 +1185,7 @@ private fun HamedDriverApp() {
                             LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 items(clusters.filter { search.isBlank() || it.places.any { p -> p.name.contains(search,true) } || it.label.contains(search,true) || it.neighborhood.contains(search,true) },key={it.id}) { c ->
                                     ClusterRow(c,DriverLocation.current?.let { ClusterEngine.distance(it.latitude,it.longitude,c.latitude,c.longitude) } ?: 0.0,arabic,onClick={
+                                        ClusterLearningStore.recordSelection(c.id)
                                         target=c;targetArrivalAt=0L;showPlaces=false
                                         map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(c.latitude,c.longitude),15.0))
                                         if(DriverLocation.current!=null) requestRoute(c)
@@ -892,7 +1201,15 @@ private fun HamedDriverApp() {
             }
         }
     }
+
 }
+private fun Location.toNavigationFixV3()=LocationFixV3(
+    point=GeoPointV3(latitude,longitude),
+    accuracyM=accuracy.toDouble().coerceAtLeast(0.0),
+    speedMps=speed.toDouble().coerceAtLeast(0.0),
+    bearingDeg=if(hasBearing()) bearing.toDouble() else null,
+    elapsedMs=SystemClock.elapsedRealtime()
+)
 
 private fun comicArabic(instruction:String):String {
     val prefix=when {
@@ -957,6 +1274,11 @@ private fun comicEnglish(instruction:String):String {
             } else {
                 Text(target.label,color=White,fontSize=14.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(if(arabic) "${target.count} مطعم · نطاق ${formatDistance(target.radiusMeters)} · ${count} تجمع متاح" else "${target.count} restaurants · ${formatDistance(target.radiusMeters)} radius · ${count} available",color=Soft,fontSize=9.sp)
+                Text(
+                    if(arabic) "وصول تقديري ${formatDuration(target.estimatedDriveMinutes*60.0)} · تقدير من المسافة وليس حركة المرور المباشرة"
+                    else "Estimated arrival ${formatDuration(target.estimatedDriveMinutes*60.0)} · distance-based, not live traffic",
+                    color=Soft.copy(alpha=.9f),fontSize=9.sp
+                )
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Button(onClick=onNavigate,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)){Text(if(arabic) "ابدأ التوجيه" else "Start navigation")}
                     OutlinedButton(onClick=onExclude,shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Cyan)){Text(if(arabic) "استبعاد" else "Exclude")}
@@ -1176,6 +1498,8 @@ private fun addMapLayers(style:Style) {
     style.addSource(GeoJsonSource("hamed-alternatives",empty))
     style.addSource(GeoJsonSource("hamed-destination-approach",empty))
     style.addSource(GeoJsonSource("hamed-maneuvers",empty))
+    style.addSource(GeoJsonSource("hamed-replay",empty))
+    style.addSource(GeoJsonSource("hamed-replay-cursor",empty))
     style.addLayer(CircleLayer("hamed-cluster-glow","hamed-clusters").withProperties(circleRadius(17f),circleColor("#18E6FF"),circleOpacity(.22f)))
     style.addLayer(CircleLayer("hamed-cluster-dot","hamed-clusters").withProperties(circleRadius(7f),circleColor("#087BFF"),circleStrokeColor("#FFFFFF"),circleStrokeWidth(2f)))
     style.addLayer(LineLayer("hamed-route-alternatives","hamed-alternatives").withProperties(lineColor("#AAB8CF"),lineWidth(4f),lineCap("round"),lineJoin("round"),org.maplibre.android.style.layers.PropertyFactory.lineOpacity(0.38f)))
@@ -1183,6 +1507,8 @@ private fun addMapLayers(style:Style) {
     style.addLayer(LineLayer("hamed-destination-approach","hamed-destination-approach").withProperties(lineColor("#FF3755"),lineWidth(3.5f),lineCap("round"),lineJoin("round")))
     style.addLayer(SymbolLayer("hamed-maneuver-arrows","hamed-maneuvers").withProperties(iconImage("hamed-driver-arrow"),iconSize(0.30f),iconRotate(Expression.get("bearing")),iconRotationAlignment("map"),iconAllowOverlap(true),iconIgnorePlacement(true)))
     style.addLayer(LineLayer("hamed-route-done","hamed-done").withProperties(lineColor("#18E6FF"),lineWidth(6f),lineCap("round"),lineJoin("round")))
+    style.addLayer(LineLayer("hamed-replay-line","hamed-replay").withProperties(lineColor("#FFB547"),lineWidth(5f),lineCap("round"),lineJoin("round")))
+    style.addLayer(CircleLayer("hamed-replay-cursor-dot","hamed-replay-cursor").withProperties(circleRadius(8f),circleColor("#FF3755"),circleStrokeColor("#FFFFFF"),circleStrokeWidth(2f)))
     style.addLayer(CircleLayer("hamed-user-halo","hamed-user").withProperties(circleRadius(15f),circleColor("#18E6FF"),circleOpacity(.22f)))
     style.addLayer(SymbolLayer("hamed-user-arrow","hamed-user").withProperties(
         iconImage("hamed-driver-arrow"),iconSize(0.62f),
@@ -1193,6 +1519,28 @@ private fun addMapLayers(style:Style) {
         iconImage("hamed-destination-pin"),iconSize(0.78f),iconAnchor("bottom"),
         iconAllowOverlap(true),iconIgnorePlacement(true)
     ))
+}
+
+
+private fun updateReplaySources(map:MapLibreMap,points:List<Pair<Double,Double>>,cursorIndex:Int) {
+    val safe=points.filter { it.first.isFinite() && it.second.isFinite() && it.first in -90.0..90.0 && it.second in -180.0..180.0 }
+    val features=JSONArray()
+    if(safe.size>=2) {
+        val coordinates=JSONArray()
+        safe.forEach { coordinates.put(JSONArray().put(it.second).put(it.first)) }
+        features.put(JSONObject().put("type","Feature")
+            .put("geometry",JSONObject().put("type","LineString").put("coordinates",coordinates))
+            .put("properties",JSONObject()))
+    }
+    map.style?.getSourceAs<GeoJsonSource>("hamed-replay")?.setGeoJson(
+        JSONObject().put("type","FeatureCollection").put("features",features).toString())
+    val cursor=safe.getOrNull(cursorIndex.coerceIn(0,(safe.size-1).coerceAtLeast(0)))
+    val cursorFeatures=JSONArray()
+    if(cursor!=null) cursorFeatures.put(JSONObject().put("type","Feature")
+        .put("geometry",JSONObject().put("type","Point").put("coordinates",JSONArray().put(cursor.second).put(cursor.first)))
+        .put("properties",JSONObject()))
+    map.style?.getSourceAs<GeoJsonSource>("hamed-replay-cursor")?.setGeoJson(
+        JSONObject().put("type","FeatureCollection").put("features",cursorFeatures).toString())
 }
 
 private fun updateClusterSource(map:MapLibreMap,clusters:List<RestaurantCluster>,location:Location?,radiusMeters:Double=3000.0) {
