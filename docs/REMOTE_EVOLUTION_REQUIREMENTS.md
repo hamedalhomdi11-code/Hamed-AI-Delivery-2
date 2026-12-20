@@ -431,3 +431,57 @@ This is an implementation record, not a completion claim.
 - **Cause:** external Maven Central rate limiting; not an Android source compilation error.
 - **Fix:** removed the additional dependency and replaced those tests with pure Kotlin model tests.
 - **Verification:** run `50654932279` passed after removal; later commits still require their own CI verification.
+
+
+## Implementation progress update — 2026-12-20 (phase 1 continuation)
+
+### Additional Android work
+
+- New remote packages are now staged for preview rather than immediately replacing the home experience. A full-home replacement exposes an explicit in-app activation control; previously activated experiences remain active across restart.
+- Added a bounded local audit history for package staging, activation, and rollback, recording version, timestamp, and SHA-256 package digest.
+- Added remote start/stop controls for the existing five-minute hotspot wait timer. Start is rejected unless work mode is active, automatic hotspot mode is on, a target exists, and no delivery order is active. The existing five-minute expiry and 15-minute exclusion behavior remains the source of truth.
+- Added a map-ready wait (up to five seconds) before route overview fitting, and explicit route-preview completion after the full overview is requested. A failed overview now returns a failed result rather than claiming the route is ready.
+- Added multi-phase acknowledgement support in the Android bridge client: accepted, overview, completed, or failed. The app now reports the route overview separately from actual navigation start.
+
+### Additional backend deployment
+
+- Backend PR #1 was merged into the Render service branch as commit `2bac7447fbf4f91b25b7300e463befbce3839871`.
+- Render deployment `dep-dck0r3nf3r2c7395rsag` for service `hamed-ai-delivery2-chatgpt-bridge` reached status **live**.
+- The deployed service now contains the signed `/v1/experience` endpoint, capability registry, and command allowlist for the first remote actions.
+- This deployment does not prove that a physical Android device has fetched or rendered the package. That still requires the matching Android build and a paired-phone test.
+
+### Current acknowledgement backend follow-up
+
+- A second isolated backend branch, `feature/command-ack-phases`, now records `queued → accepted → overview → completed` (or `failed`) and retains bounded acknowledgement history.
+- This backend follow-up is not merged or deployed yet. Until it is deployed, the live backend may still interpret an initial accepted acknowledgement as completed; do not rely on the new phase distinction in production yet.
+
+### Android CI failures found and corrected
+
+#### Failure 3 — remote preview call site and composable signature were temporarily out of sync
+
+- **Actual:** run `50655225628` failed Kotlin compilation because MainActivity passed `isStaged` and `onActivate` before the updated Compose host signature had reached the branch head.
+- **Cause:** sequential file commits exposed an intermediate inconsistent branch snapshot to CI.
+- **Fix:** updated the Compose host signature and activation control in `RemoteExperienceUi.kt`.
+- **Verification:** a later build at commit `72913023` completed successfully; later commits still need their own CI verification.
+
+#### Failure 4 — staged activation function omitted an explicit return
+
+- **Actual:** run `50655229025` failed Kotlin compilation with `RemoteExperienceClient.kt:99 Missing return statement`.
+- **Cause:** a block-bodied Kotlin function returned a value expression without the required explicit `return`.
+- **Fix:** added the explicit return and then added audit recording for stage/activate/rollback.
+- **Verification:** run `50655412901` for commit `72913023` succeeded. The later audit and acknowledgement commits are still being verified.
+
+#### Failure 5 — remote timer action commits were tested before the dependent UI/host changes had all landed
+
+- **Actual:** intermediate Android CI runs `50655307061`, `50655311592`, and `50655371235` failed while timer actions were being added in separate commits; the failures were in the same transient compile/dependency window, not evidence of a completed timer test.
+- **Fix:** completed the app-side timer command handler, the UI workflow action handler, and both allowlists; a later run `50655567321` succeeded including timer policy tests.
+- **Verification:** the successful run verifies compilation/tests at its own commit only; the latest acknowledgement/route changes still require CI.
+
+### Remaining limitations
+
+- The remote renderer supports a bounded set of declarative components and precompiled host capabilities. It is **not** a general sandboxed native feature-module runtime and cannot deliver arbitrary executable feature code.
+- The local audit log is bounded and device-local; it is not yet uploaded to a central tamper-evident audit store.
+- The current timer command reuses the existing five-minute hotspot timer and its existing exclusion behavior. A general event-driven workflow scheduler with arbitrary branches/triggers is still not implemented.
+- Screenshot capture/upload/retrieval and the assistant-readable private artifact path remain unimplemented.
+- The capability registry is deployed, but there is still no dedicated connected ChatGPT tool that securely invokes the Render command API and reads results. The registry/API should not be mistaken for that missing tool integration.
+- No physical phone end-to-end acceptance test has yet been run for the new remote package, timer, precise location, diagnostics, zoom, route overview, or phased acknowledgements.
