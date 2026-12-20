@@ -233,11 +233,6 @@ private fun HamedDriverApp() {
             Cyan=Color(0xFF007F91);White=Color(0xFF17263A);Soft=Color(0xFF53657A);Lime=Color(0xFF16845F)
         }
     }
-    DisposableEffect(workActive,orderActive,externalNavigationActive) {
-        val active=workActive || orderActive || externalNavigationActive
-        (context as? MainActivity)?.setNavigationScreenAwake(active)
-        onDispose { (context as? MainActivity)?.setNavigationScreenAwake(false) }
-    }
     SideEffect {
         (context as? ComponentActivity)?.window?.let { window ->
             window.navigationBarColor=if(isDarkTheme) android.graphics.Color.rgb(6,16,43) else android.graphics.Color.rgb(241,245,250)
@@ -254,6 +249,11 @@ private fun HamedDriverApp() {
     var workActive by remember { mutableStateOf(prefs.getBoolean("work_active",false)) }
     var orderActive by remember { mutableStateOf(prefs.getBoolean("order_active",false)) }
     var externalNavigationActive by remember { mutableStateOf(false) }
+    DisposableEffect(workActive,orderActive,externalNavigationActive) {
+        val active=workActive || orderActive || externalNavigationActive
+        (context as? MainActivity)?.setNavigationScreenAwake(active)
+        onDispose { (context as? MainActivity)?.setNavigationScreenAwake(false) }
+    }
     var pendingExternalDestination by remember { mutableStateOf<RestaurantCluster?>(null) }
     var clusters by remember { mutableStateOf(emptyList<RestaurantCluster>()) }
     var target by remember { mutableStateOf<RestaurantCluster?>(null) }
