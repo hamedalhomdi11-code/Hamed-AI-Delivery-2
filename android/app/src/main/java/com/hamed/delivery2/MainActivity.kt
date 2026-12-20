@@ -1175,6 +1175,11 @@ private fun comicEnglish(instruction:String):String {
             } else {
                 Text(target.label,color=White,fontSize=14.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(if(arabic) "${target.count} مطعم · نطاق ${formatDistance(target.radiusMeters)} · ${count} تجمع متاح" else "${target.count} restaurants · ${formatDistance(target.radiusMeters)} radius · ${count} available",color=Soft,fontSize=9.sp)
+                Text(
+                    if(arabic) "وصول تقديري ${formatDuration(target.estimatedDriveMinutes*60.0)} · تقدير من المسافة وليس حركة المرور المباشرة"
+                    else "Estimated arrival ${formatDuration(target.estimatedDriveMinutes*60.0)} · distance-based, not live traffic",
+                    color=Soft.copy(alpha=.9f),fontSize=9.sp
+                )
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     Button(onClick=onNavigate,modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=Blue,contentColor=White),shape=RoundedCornerShape(13.dp)){Text(if(arabic) "ابدأ التوجيه" else "Start navigation")}
                     OutlinedButton(onClick=onExclude,shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Cyan)){Text(if(arabic) "استبعاد" else "Exclude")}
