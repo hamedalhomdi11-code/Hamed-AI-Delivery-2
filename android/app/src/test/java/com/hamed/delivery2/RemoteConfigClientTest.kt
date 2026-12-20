@@ -33,7 +33,7 @@ class RemoteConfigClientTest {
         val payload=java.util.Base64.getEncoder().withoutPadding().encodeToString(bytes)
         val mac=Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8),"HmacSHA256"))
-        val signature=mac.doFinal(bytes).joinToString("") { "%02x".format(it) }
+        val signature=mac.doFinal(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertEquals(bytes.toList(),RemoteConfigClient.verifyHmacPayload(payload,signature,token)!!.toList())
         val changedSignature=signature.dropLast(1)+(if(signature.last()=='0') "1" else "0")
         assertNull(RemoteConfigClient.verifyHmacPayload(payload,changedSignature,token))
