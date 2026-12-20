@@ -50,7 +50,7 @@ object RemoteExperienceClient {
                 val stagedVersion = prefs.getInt(STAGED_VERSION, 0)
                 val highestSeen = maxOf(activeVersion, stagedVersion)
                 if (parsed.version < highestSeen) return null
-                if (parsed.version == activeVersion) return cached(context, deviceToken)
+                if (parsed.version == activeVersion) return staged(context, deviceToken)
                 if (parsed.version == stagedVersion) return staged(context, deviceToken)
                 val saved = prefs.edit()
                     .putString(STAGED, payload)
@@ -101,6 +101,7 @@ object RemoteExperienceClient {
             .remove(STAGED_SIGNATURE)
             .remove(STAGED_VERSION)
             .commit()
+        if (committed) recordAudit(context, "activated", candidate.version, payload)
         return if (committed) candidate else null
     }
 
