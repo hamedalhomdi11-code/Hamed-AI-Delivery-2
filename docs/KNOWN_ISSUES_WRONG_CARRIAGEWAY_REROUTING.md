@@ -291,3 +291,25 @@ Each incident report should show the raw point(s), filtered point(s), matched ro
 - Exported session replay can reconstruct the order of raw fixes, filter decisions, map matching, arrow changes, camera changes and reroutes.
 - Any missing or sampled event range is explicitly marked; the system never claims a trace is exhaustive when records were lost.
 - Diagnostic collection remains bounded, encrypted, privacy-filtered and non-blocking, and navigation continues offline if Render is unavailable.
+
+
+## 6. Fifth approved feature: full-route map overview (Fit Route)
+
+**User approval:** Add the full-route overview as the fifth feature alongside the four approved diagnostic capabilities.
+
+### Required behavior
+- Add a remotely callable bridge command, preferably `fit_route`, that adjusts the map camera bounds to show the complete active route from the driver's current position to the destination.
+- This is a camera framing operation only: do not recalculate the route, change the destination, move the driver's GPS position, or recenter/zoom tightly on the current location.
+- Include the full route geometry and both endpoints in the visible bounds, with suitable padding for the arrow, destination marker and UI overlays.
+- Preserve the active navigation route, route progress, driver arrow, heading and navigation state.
+- Temporarily suspend the automatic follow-camera loop while route overview is active, otherwise the camera will immediately zoom back to the driver and defeat the overview.
+- Provide a clear way to return to normal follow mode, such as the existing recenter/follow control. When follow mode is explicitly restored, resume the normal camera behavior.
+- Handle long routes, routes crossing the viewport, missing route geometry, and route updates while overview is active. If route geometry is unavailable, return a clear failure acknowledgement rather than pretending the overview succeeded.
+- Record the command, camera bounds, route version, previous/new camera state, result and acknowledgement in the diagnostic flight recorder.
+
+### Acceptance tests
+- Calling `fit_route` displays the entire active route and both endpoints without changing the route or driver position.
+- The follow-camera loop does not override the overview immediately.
+- The arrow and route remain visible and navigation continues normally while the camera is in overview mode.
+- Explicit recenter/follow restores normal navigation camera behavior.
+- The feature works through the ChatGPT → GitHub relay → Render → Android bridge and reports an accurate acknowledgement.
