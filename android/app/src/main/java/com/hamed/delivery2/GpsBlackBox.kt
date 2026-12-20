@@ -138,12 +138,10 @@ object GpsBlackBox {
 
     fun reset(context: Context) {
         val app = context.applicationContext
-        runCatching {
-            writer.execute {
-                runCatching { File(app.filesDir, FILE_NAME).delete() }
-                sequence.set(0L)
-            }
-        }
+        // A user-requested reset supersedes queued diagnostic writes and must not be blocked by a full queue.
+        writer.queue.clear()
+        sequence.set(0L)
+        runCatching { writer.execute { runCatching { File(app.filesDir, FILE_NAME).delete() } } }
     }
 
     private fun event(type: String): JSONObject = JSONObject()
