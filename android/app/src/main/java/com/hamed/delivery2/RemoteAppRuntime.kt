@@ -54,6 +54,8 @@ object RemoteAppRuntime {
         "map.set_zoom" to CapabilitySpec(setOf("zoom"), setOf("zoom")),
         "navigation.preview_route" to CapabilitySpec(setOf("destination_id"), setOf("destination_id")),
         "navigation.start_route" to CapabilitySpec(setOf("destination_id"), setOf("destination_id")),
+        "navigation.preview_selected" to CapabilitySpec(emptySet()),
+        "navigation.start_selected" to CapabilitySpec(emptySet()),
         "hotspots.refresh" to CapabilitySpec(emptySet()),
         "hotspots.select" to CapabilitySpec(setOf("cluster_id"), setOf("cluster_id")),
         "dashboard.open" to CapabilitySpec(emptySet()),
