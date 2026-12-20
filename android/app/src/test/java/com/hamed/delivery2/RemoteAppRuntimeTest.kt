@@ -123,6 +123,16 @@ class RemoteAppRuntimeTest {
         assertTrue(RemoteAppRuntime.parse(json, "digest").isFailure)
     }
 
+    @Test fun capabilityRegistryDistinguishesComposableAndBridgeActions() {
+        val registry = RemoteAppRuntime.capabilityRegistry()
+        val entries = (0 until registry.length()).map { registry.getJSONObject(it) }
+        val routePreview = entries.first { it.getString("id") == "navigation.preview_route" }
+        val zoom = entries.first { it.getString("id") == "map.zoom_in" }
+        assertTrue(routePreview.getBoolean("remote_composable"))
+        assertFalse(routePreview.getBoolean("bridge_command"))
+        assertTrue(zoom.getBoolean("bridge_command"))
+    }
+
     @Test fun workflowExecutionStopsAtFirstFailedCapability() {
         val parsed = RemoteAppRuntime.parse(validPackage(), "digest").getOrThrow()
         val calls = mutableListOf<String>()
