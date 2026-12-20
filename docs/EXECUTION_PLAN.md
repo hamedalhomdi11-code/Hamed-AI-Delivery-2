@@ -181,3 +181,12 @@ Automated evidence:
 - No physical-device test has yet been completed; therefore no feature in this checkpoint is claimed as field-verified or release-complete.
 
 Next gates: finish and pass CI on the latest Android head; deploy the backend API only after its PR is reviewed; then run correlated phone/backend tests. Continue with screenshot capture/retrieval, remote timer/workflow engine, staged activation/rollback, full capability integration, offline recovery, and the remaining physical-device acceptance tests.
+
+
+## 10. Implementation continuation — 2026-12-20
+
+Remote UI package delivery is now staged and previewable; full-home replacement requires explicit in-app activation. A bounded local lifecycle audit was added. The existing five-minute hotspot timer is exposed through authenticated start/stop commands, preserving the existing 15-minute exclusion behavior. The Android bridge now supports accepted/overview/completed/failed acknowledgement phases, and route requests distinguish the overview stage from navigation start.
+
+Backend PR #1 was merged and its Render deployment `dep-dck0r3nf3r2c7395rsag` reached `live`. A follow-up backend PR for phase-aware acknowledgements is in progress and must be deployed before the new phase lifecycle can be relied upon.
+
+CI found and corrected a Compose signature ordering issue and a missing Kotlin return in staged activation. The current branch head after acknowledgement/route changes remains under CI; do not use the earlier successful builds as proof for the latest commit. Still no physical-device acceptance run, final APK release, or completion claim.
