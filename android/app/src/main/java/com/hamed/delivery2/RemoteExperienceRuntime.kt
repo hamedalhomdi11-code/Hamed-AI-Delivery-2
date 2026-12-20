@@ -48,7 +48,7 @@ object RemoteExperiencePolicy {
     private val variants = setOf("body", "title", "subtitle", "primary", "secondary")
     private val actions = setOf(
         "navigate", "back", "show_dashboard", "fit_route", "recenter_map",
-        "zoom_in", "zoom_out", "diagnostic_self_check"
+        "zoom_in", "zoom_out", "diagnostic_self_check", "get_device_location", "get_device_time", "get_device_diagnostics"
     )
 
     fun parseAndValidate(json: JSONObject, hostVersionCode: Int): RemoteExperiencePackage? = runCatching {
