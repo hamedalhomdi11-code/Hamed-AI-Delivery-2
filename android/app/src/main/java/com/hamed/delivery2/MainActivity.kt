@@ -1905,6 +1905,21 @@ private fun HamedDriverApp() {
                                 true
                             } else false
                             "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                            "experience.rollback" -> {
+                                val token=bridgeToken
+                                if(token.isNullOrBlank()) false else {
+                                    scope.launch {
+                                        val restoredRuntime=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                                        val restoredExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                                        if(restoredRuntime!=null) remoteRuntimeExperience=restoredRuntime
+                                        if(restoredExperience!=null) {
+                                            remoteExperience=restoredExperience
+                                            remoteExperienceActive=restoredExperience.replaceHome
+                                        }
+                                    }
+                                    true
+                                }
+                            }
                             else -> false
                         }
                     },
