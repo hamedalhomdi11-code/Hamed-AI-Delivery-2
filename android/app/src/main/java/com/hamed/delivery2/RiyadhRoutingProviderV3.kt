@@ -32,7 +32,7 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
         english: Boolean
     ): NavigationRouteBundleV3 = withContext(Dispatchers.IO) {
         val heading = origin.bearingDeg?.takeIf { origin.speedMps > 1.5 && origin.accuracyM <= 40.0 }
-        val bearingQuery = heading?.let { "&bearings=${it.toInt().coerceIn(0,359)},75;" } ?: ""
+        val bearingQuery = heading?.let { "&bearings=${it.toInt().coerceIn(0,359)},45;" } ?: ""
         val url = "https://router.project-osrm.org/route/v1/driving/" +
             "${origin.point.lon},${origin.point.lat};${destination.lon},${destination.lat}" +
             "?overview=full&geometries=geojson&steps=true&alternatives=3&continue_straight=false${bearingQuery}"
@@ -57,7 +57,13 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
             if (points.size < 2) null else Triple(item, points, NavigationMathV3.cumulative(points))
         }
         if (candidates.isEmpty()) error("لم يرجع مزود الطرق هندسة طريق صالحة")
-        val selected = candidates.minBy { it.first.optDouble("duration", Double.MAX_VALUE) }
+        // Duration alone can prefer a faster route that initially points against the
+        // driver's measured direction on divided/parallel carriageways. Keep duration
+        // primary, but score the snapped origin and first road heading when GPS quality
+        // is good enough to trust the direction.
+        val selected = candidates.minBy { candidate ->
+            routeCandidateScore(origin, candidate.second, candidate.first.optDouble("duration", Double.MAX_VALUE))
+        }
         val item = selected.first
         val points = selected.second
         val cumulative = selected.third
@@ -144,4 +150,19 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
         }
         return best
     }
+}
+
+
+/** Lower is better. Direction is ignored when speed/accuracy make course unreliable. */
+internal fun routeCandidateScore(
+    origin: LocationFixV3,
+    routePoints: List<GeoPointV3>,
+    durationSeconds: Double
+): Double {
+    if (routePoints.size < 2 || !durationSeconds.isFinite()) return Double.MAX_VALUE
+    val startGap = NavigationMathV3.distance(origin.point, routePoints.first())
+    val headingPenalty = if (origin.bearingDeg != null && origin.speedMps >= 3.0 && origin.accuracyM <= 25.0) {
+        NavigationMathV3.angle(origin.bearingDeg, NavigationMathV3.bearing(routePoints[0], routePoints[1])) * 1.2
+    } else 0.0
+    return durationSeconds + startGap.coerceAtMost(1500.0) * 0.35 + headingPenalty
 }
