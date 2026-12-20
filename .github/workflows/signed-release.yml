@@ -88,12 +88,21 @@ jobs:
           test "${#apks[@]}" -gt 0
           mkdir -p release-output
           for apk in "${apks[@]}"; do
-            app_id="$(apkanalyzer manifest application-id "$apk")"
-            test "$app_id" = "com.hamed.delivery2"
-            version_code="$(apkanalyzer manifest version-code "$apk")"
-            version_name="$(apkanalyzer manifest version-name "$apk")"
-            test "$version_code" = "60"
-            test "$version_name" = "2.0.0"
+            aapt_bin="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+            test -n "$aapt_bin" && test -x "$aapt_bin"
+            badging="$("$aapt_bin" dump badging "$apk")"
+            export APK_BADGING="$badging"
+            python - <<'PY'
+          import os, re
+          badging=os.environ["APK_BADGING"]
+          m=re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)
+          assert m, "Could not read APK package/version metadata from aapt dump badging"
+          package, code, name=m.groups()
+          assert package == "com.hamed.delivery2", package
+          assert code == "60", code
+          assert name == "2.0.0", name
+          print({"package":package,"versionCode":code,"versionName":name})
+          PY
             apksigner verify --verbose --print-certs "$apk"
             apksigner verify --print-certs "$apk" | grep -q "Signer #1 certificate SHA-256 digest"
             python - "$apk" <<'PY'
