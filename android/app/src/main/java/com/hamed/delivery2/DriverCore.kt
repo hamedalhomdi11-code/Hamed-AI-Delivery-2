@@ -37,6 +37,7 @@ object DriverDatabase {
     @Volatile private var stats=RiyadhDatabaseStats(0,0,0,0,0,0)
 
     @Synchronized fun init(context:Context) {
+        ClusterLearningStore.initialize(context)
         if(master!=null) return
         val assetSha=context.assets.open(HASH_ASSET).bufferedReader().use { it.readText().trim().substringBefore(" ").lowercase() }
         require(assetSha.matches(Regex("[0-9a-f]{64}"))) { "بصمة قاعدة الرياض غير صالحة" }
@@ -92,10 +93,11 @@ object DriverDatabase {
             val opportunity=CourierRules.priorityHotspotPotentialScore(cluster.places,cluster.radiusMeters)
             // Distance-derived urban ETA is explicitly an estimate, not live traffic or a routed ETA.
             val timeAdjustedScore=opportunity/(1.0+estimatedDriveMinutes/18.0)
+            val learningAdjustment=ClusterLearningStore.adjustment(cluster.id)
             val tier1=cluster.places.count { it.priorityTier==1 }
             val tier2=cluster.places.count { it.priorityTier==2 }
-            cluster.copy(score=timeAdjustedScore,estimatedDriveMinutes=estimatedDriveMinutes,
-                rankingEvidence="mapped_places=${cluster.count}; tier1=${tier1}; tier2=${tier2}; straight_distance_m=${distance.toInt()}; estimated_drive_min=${estimatedDriveMinutes.toInt()}; no_live_demand")
+            cluster.copy(score=timeAdjustedScore*learningAdjustment,estimatedDriveMinutes=estimatedDriveMinutes,
+                rankingEvidence="mapped_places=${cluster.count}; tier1=${tier1}; tier2=${tier2}; straight_distance_m=${distance.toInt()}; estimated_drive_min=${estimatedDriveMinutes.toInt()}; learning_factor=${"%.3f".format(java.util.Locale.US,learningAdjustment)}; no_live_demand")
         }.sortedByDescending { it.score }.toList()
     }
     private fun loadRestaurantClusters(db:SQLiteDatabase):List<RestaurantCluster> {
