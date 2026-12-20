@@ -59,6 +59,7 @@ class LocationTrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startAsForeground()
+        GpsBlackBox.recordNavigationEvent(this, "app_health", org.json.JSONObject().put("event", "location_service_started").put("sdk", Build.VERSION.SDK_INT))
         beginLocationUpdates()
         return START_STICKY
     }
@@ -135,15 +136,17 @@ class LocationTrackingService : Service() {
                 )
                 if (filtered == null) {
                     val reason = when {
+                        !location.latitude.isFinite() || !location.longitude.isFinite() ||
+                            location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0 -> "invalid_coordinates"
                         !location.hasAccuracy() -> "missing_accuracy"
-                        !rawAccuracy.isFinite() || rawAccuracy <= 0f -> "invalid_accuracy"
-                        rawAccuracy > 45f -> "accuracy_over_limit"
-                        else -> "motion_filter_rejected"
+                        else -> gpsFilter.lastRejectionReason()
                     }
                     GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, false, reason)
                     return
                 }
                 GpsBlackBox.recordFilterDecision(this@LocationTrackingService, location.time, true, "accepted_by_motion_filter")
+                GpsBlackBox.recordFilteredFix(this@LocationTrackingService, filtered.timeMillis, filtered.latitude,
+                    filtered.longitude, filtered.accuracy, filtered.speed, filtered.bearing)
                 prefs.edit()
                     .putString("lat", filtered.latitude.toString())
                     .putString("lon", filtered.longitude.toString())
@@ -164,9 +167,13 @@ class LocationTrackingService : Service() {
                     .putExtra("has_bearing", true))
             }
             override fun onProviderDisabled(provider: String) {
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "app_health",
+                    org.json.JSONObject().put("event", "location_provider_disabled").put("provider", provider))
                 prefs.edit().putString("location_error", "GPS_PROVIDER_DISABLED").apply()
             }
             override fun onProviderEnabled(provider: String) {
+                GpsBlackBox.recordNavigationEvent(this@LocationTrackingService, "app_health",
+                    org.json.JSONObject().put("event", "location_provider_enabled").put("provider", provider))
                 prefs.edit().remove("location_error").apply()
             }
             @Deprecated("Deprecated in Android")
@@ -195,6 +202,7 @@ class LocationTrackingService : Service() {
         sensorManager?.unregisterListener(rotationListener)
         getSharedPreferences("driver_core_location", Context.MODE_PRIVATE)
             .edit().putBoolean("tracking_active", false).apply()
+        GpsBlackBox.recordNavigationEvent(this, "app_health", org.json.JSONObject().put("event", "location_service_stopped"))
         super.onDestroy()
     }
 
