@@ -155,3 +155,19 @@ Before implementation, produce a concrete architecture and capability matrix tha
 - Defines secure module/workflow loading, signing/integrity, permissions, compatibility, staged rollout, rollback, offline behavior, and auditability.
 - Lists unavoidable platform limits plainly, without disguising them as Render limitations.
 - Does not claim the requirement is fully achieved until tested on the installed app.
+
+
+### Refined architecture proposal from user — fixed native shell, remotely editable internal program files
+
+The user clarified the intended design: keep the installed Android base application / shell stable and make it a runtime that reads the program's operational components from internal files that can be updated remotely. The user expects the app's workflows, database/content, business logic, and much of the UI to be driven by those editable files, with the fixed shell responsible for loading and running them.
+
+This is the preferred architecture to investigate and design:
+- **Stable native shell/runtime:** Android lifecycle, permissions, GPS/location foreground service, map SDK/device integration, secure networking, local file storage, update manager, and a constrained runtime/interpreter.
+- **Remote-managed application package:** versioned UI definitions, declarative screens, workflow definitions/state machines, business rules, feature manifests, routing preferences, data schemas/migrations where safe, and content/catalog data.
+- **Render control plane:** publish signed/versioned packages, distribute manifests and assets, manage feature flags, rollout cohorts, health/compatibility checks, rollback, and audit history.
+- **Local execution:** download to a staging directory, verify authenticity/integrity and compatibility, validate schemas, then atomically activate the package; retain last-known-good package and cached data for offline use.
+- **Extensibility:** define explicit capability APIs that remote workflows/modules can call (e.g. map operations, route requests, cluster lookup, notifications) rather than granting modules unrestricted device access.
+
+Important distinction: editable internal files can drive data, declarative UI, rules, and workflows, and a preinstalled interpreter can support a deliberately designed extension language. They cannot automatically turn arbitrary downloaded Kotlin/Java/native binaries into unrestricted new Android capabilities. New native OS permissions, services, libraries, or APIs absent from the fixed shell may still be impossible to add without an app update. Any downloaded executable/script content must be reviewed against Android security and the app's distribution-policy requirements; do not implement arbitrary remote code execution.
+
+**Next design deliverable:** a concrete architecture and file/package format for Hamed AI Delivery 2, including the stable shell's capability API, remotely editable package structure, module limits, signing, staged activation, rollback, offline mode, and a matrix of which changes can be made through Render without reinstalling. No implementation or test has yet been completed.
