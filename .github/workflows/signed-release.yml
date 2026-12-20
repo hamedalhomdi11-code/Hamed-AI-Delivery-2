@@ -101,7 +101,9 @@ jobs:
           grep -q 'hotspots.select' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           grep -q '"bridge_command", id in bridgeCapabilities' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
           grep -q 'if (root == null) null else parseRuntime(root)' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeClient.kt
-          grep -q 'screen?.text ?: currentScreen' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'screen?.text' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
+          grep -q 'val textEn' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
+          grep -q 'arabic=arabic' android/app/src/main/java/com/hamed/delivery2/MainActivity.kt
           grep -q 'verticalScroll(rememberScrollState())' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntimeHost.kt
           grep -q 'fun parseWorkflowSteps' android/app/src/main/java/com/hamed/delivery2/RemoteAppRuntime.kt
       - name: Run unit tests and build signed release APKs
