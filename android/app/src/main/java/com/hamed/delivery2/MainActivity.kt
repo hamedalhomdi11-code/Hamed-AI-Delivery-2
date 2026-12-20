@@ -527,10 +527,13 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledge(commandId,false,"Active route geometry or map is unavailable")
                 } else {
                     runCatching {
-                        val boundsBuilder=org.maplibre.android.geometry.LatLngBounds.Builder()
-                        DriverLocation.current?.let { boundsBuilder.include(LatLng(it.latitude,it.longitude)) }
-                        activeRoute.coordinates.forEach { point -> boundsBuilder.include(LatLng(point.first,point.second)) }
-                        val bounds=boundsBuilder.build()
+                        val current=DriverLocation.current?.let { it.latitude to it.longitude }
+                        val extent=RouteOverviewBoundsCalculator.calculate(activeRoute.coordinates,current)
+                            ?: error("Active route geometry is invalid or incomplete")
+                        val bounds=org.maplibre.android.geometry.LatLngBounds.Builder()
+                            .include(LatLng(extent.south,extent.west))
+                            .include(LatLng(extent.north,extent.east))
+                            .build()
                         // Camera-only overview: route, destination, GPS position and navigation core remain untouched.
                         followMe=false
                         activeMap.animateCamera(
