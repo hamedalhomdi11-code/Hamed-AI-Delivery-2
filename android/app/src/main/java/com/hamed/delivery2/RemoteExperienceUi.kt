@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -86,17 +88,17 @@ private fun RemoteExperienceNode(
     onCapability: (String) -> Unit
 ) {
     when (node.type) {
-        "column" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        "column" -> Column(verticalArrangement = Arrangement.spacedBy(node.spacingDp.dp)) {
             node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
         }
-        "row" -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        "row" -> Row(horizontalArrangement = Arrangement.spacedBy(node.spacingDp.dp)) {
             node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
         }
         "card" -> Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(node.paddingDp.dp), verticalArrangement = Arrangement.spacedBy(node.spacingDp.dp)) {
                 node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
             }
         }
@@ -115,6 +117,21 @@ private fun RemoteExperienceNode(
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text(node.text) }
-        "spacer" -> Spacer(Modifier.width(1.dp).height(12.dp))
+        "badge" -> Surface(
+            shape = RoundedCornerShape(50),
+            color = when (node.tone) {
+                "positive" -> MaterialTheme.colorScheme.tertiaryContainer
+                "warning" -> MaterialTheme.colorScheme.errorContainer
+                "muted" -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
+        ) { Text(node.text, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp) }
+        "metric" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(node.text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(node.target.ifBlank { node.value.toString() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        "progress" -> LinearProgressIndicator(progress = { node.value }, modifier = Modifier.fillMaxWidth())
+        "divider" -> HorizontalDivider()
+        "spacer" -> Spacer(Modifier.width(1.dp).height(node.spacingDp.dp))
     }
 }
