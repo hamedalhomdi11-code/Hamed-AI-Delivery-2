@@ -97,6 +97,15 @@ class RemoteExperiencePolicyTest {
         assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
+    @Test fun acceptsSafeRollbackCapability() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("rollback", "button", text = "restore", action = "rollback_remote_experience")
+            ))
+        ))
+        assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
     @Test fun rejectsDuplicateScreenIds() {
         val pkg = validPackage().copy(screens = listOf(
             validPackage().screens.first(),
