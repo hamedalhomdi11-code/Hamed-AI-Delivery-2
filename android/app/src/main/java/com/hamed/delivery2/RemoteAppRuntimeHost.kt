@@ -126,7 +126,12 @@ private fun RemoteRuntimeNode(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(gap)
         ) {
-            node.children.forEach { RemoteRuntimeNode(it, mapContent, hotspotContent, onWorkflow) }
+            node.children.forEach { child ->
+                val weight = child.properties.optDouble("weight", 1.0).coerceIn(0.1, 10.0).toFloat()
+                Box(modifier = Modifier.weight(weight)) {
+                    RemoteRuntimeNode(child, mapContent, hotspotContent, onWorkflow)
+                }
+            }
         }
         RemoteAppRuntime.NodeType.CARD -> Card(
             modifier = Modifier.fillMaxWidth(),
