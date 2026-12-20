@@ -112,6 +112,13 @@ object RemoteAppRuntime {
             workflows[id] = steps
         }
         validateActions(screens.values, workflows)
+        workflows.values.flatten().forEach { step ->
+            if (step.capability == "ui.navigate") {
+                require(screens.containsKey(step.arguments.getString("screen_id"))) {
+                    "Workflow navigates to an unknown screen"
+                }
+            }
+        }
         ScreenPackage(version, start, screens, workflows, digest)
     }
 
