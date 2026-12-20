@@ -313,3 +313,63 @@ Each incident report should show the raw point(s), filtered point(s), matched ro
 - The arrow and route remain visible and navigation continues normally while the camera is in overview mode.
 - Explicit recenter/follow restores normal navigation camera behavior.
 - The feature works through the ChatGPT → GitHub relay → Render → Android bridge and reports an accurate acknowledgement.
+
+
+## 7. User-approved intelligent product roadmap and operating policy
+
+**User approval:** The user approved all eight proposed product-development areas and the three strategic capabilities below. These are approved requirements for planning and implementation; they are not yet implemented.
+
+### 7.1 Autonomy and safe execution policy
+
+The system must both recommend and execute decisions, not merely display suggestions.
+
+- Automatically execute low-risk, reversible actions within explicitly granted app capabilities, such as refreshing data, changing safe display preferences, adjusting diagnostic sampling within configured limits, selecting a better nearby restaurant cluster, fitting the route overview, or recalculating a route when confidence and legal-road checks pass.
+- For consequential or sensitive actions, explain the proposed action, expected effect, risks and rollback path, then request the user's explicit approval before execution.
+- Never silently perform financial transactions, accept/cancel delivery orders, contact third parties, expose/share private data, change account/security settings, grant permissions, or install/replace native application code.
+- Maintain an auditable decision record: context, evidence, confidence, action, policy/rule version, authorization basis, outcome and rollback status.
+- Use confidence thresholds and safe fallback behavior. If evidence is insufficient or risk is elevated, ask the user or take no action.
+- Every automatic change to app-managed settings/rules must be reversible, versioned and have a last-known-good rollback path. Native Android/security-sensitive changes remain outside remote autonomous execution.
+
+### 7.2 Continuous learning
+
+The user explicitly wants the app to learn automatically from use without asking for approval for each learning event, while retaining the ability to pause or disable learning.
+
+- Learn from app-local usage and outcomes: selected/rejected cluster recommendations, actual travel time and distance, route choices, repeated GPS/navigation incidents, user corrections and explicit feedback.
+- Adapt recommendation weights and app-managed preferences gradually; keep model/rule versions and explain material changes.
+- Provide visible controls to pause/resume learning, reset learned preferences, and inspect the types of signals being used.
+- Preserve privacy and data minimization. Do not infer or collect data from third-party delivery accounts or other apps without an authorized integration and explicit permission.
+- Learning must not directly rewrite native code or silently deploy risky behavior. Candidate behavior changes are evaluated, tested against regression cases and reversible; sensitive/high-impact changes require user approval.
+- Detect feedback loops and drift; retain a stable baseline and compare learned behavior against it.
+
+### 7.3 Primary optimization objective: balance opportunity, time and distance
+
+The intelligent cluster/area recommendation engine should optimize a transparent balance among:
+- Expected delivery opportunity, using only available and legitimately sourced evidence.
+- Travel time to reach the cluster.
+- Travel distance and route complexity.
+- Road legality, safety and accessibility.
+- Cluster size, restaurant variety and relevance.
+- Confidence and freshness of the underlying data.
+
+Do not optimize only for nearest distance or make unsupported claims about live order demand. Display a suitability score with a short explanation, confidence/data freshness, and the main trade-offs. Allow the user to tune priorities later.
+
+### 7.4 Approved product-development areas
+
+The user approved the following proposed areas for the product roadmap:
+1. Intelligent restaurant-cluster selection and ranking.
+2. Learning from the user's actual app usage and corrections.
+3. Opportunity forecasting / hotspot estimation, clearly labeled by confidence and limited to legitimate data sources.
+4. Proactive navigation intelligence and GPS/map-matching fault prevention.
+5. Unified app control and diagnostics dashboard.
+6. Hands-free Arabic/English voice assistant with safe command handling.
+7. Remote-managed modular architecture for app-managed UI, workflows, rules, data and feature configuration, within Android platform/security boundaries.
+8. Smart resource/economy mode for battery, network, storage and offline operation.
+
+### 7.5 Additional core intelligence principles
+
+- Explain important recommendations and actions in plain Arabic, including why a cluster or route was selected.
+- Distinguish measured facts, estimates and predictions; show confidence and data age.
+- Prefer safe, reversible actions and preserve the user's final authority over sensitive decisions.
+- Keep core navigation operational if AI services, Render, network connectivity or diagnostics are unavailable.
+- Use staged rollout, health checks, regression tests and automatic rollback for remotely managed packages/configuration.
+- Do not claim that the system learns actual delivery demand unless a reliable, authorized source of that demand is integrated.
