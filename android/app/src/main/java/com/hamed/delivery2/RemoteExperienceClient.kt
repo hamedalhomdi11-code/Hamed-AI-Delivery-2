@@ -24,6 +24,8 @@ object RemoteExperienceClient {
     private const val STAGED_SIGNATURE = "staged_signature"
     private const val STAGED_VERSION = "staged_version"
     private const val AUDIT_HISTORY = "audit_history"
+    private const val ACTIVATION_IN_PROGRESS = "activation_in_progress"
+    private const val ACTIVE_HEALTHY = "active_healthy"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -70,6 +72,9 @@ object RemoteExperienceClient {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val payload = prefs.getString(ACTIVE, null) ?: return null
         val signature = prefs.getString(ACTIVE_SIGNATURE, null) ?: return null
+        if (prefs.getBoolean(ACTIVATION_IN_PROGRESS, false) && !prefs.getBoolean(ACTIVE_HEALTHY, false)) {
+            return rollback(context, deviceToken)
+        }
         return verify(payload, signature, deviceToken, context) ?: rollback(context, deviceToken)
     }
 
@@ -97,6 +102,8 @@ object RemoteExperienceClient {
             .putString(ACTIVE, payload)
             .putString(ACTIVE_SIGNATURE, signature)
             .putInt(ACTIVE_VERSION, candidate.version)
+            .putBoolean(ACTIVATION_IN_PROGRESS, true)
+            .putBoolean(ACTIVE_HEALTHY, false)
             .remove(STAGED)
             .remove(STAGED_SIGNATURE)
             .remove(STAGED_VERSION)
@@ -115,10 +122,25 @@ object RemoteExperienceClient {
         val committed = prefs.edit()
             .putString(ACTIVE, payload).putString(ACTIVE_SIGNATURE, signature)
             .putInt(ACTIVE_VERSION, restored.version)
+            .putBoolean(ACTIVATION_IN_PROGRESS, false)
+            .putBoolean(ACTIVE_HEALTHY, true)
             .putString(LAST_GOOD, activePayload).putString(LAST_GOOD_SIGNATURE, activeSignature)
             .commit()
         if (committed) recordAudit(context, "rolled_back", restored.version, payload)
         return if (committed) restored else null
+    }
+
+    fun markHealthy(context: Context, version: Int) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getInt(ACTIVE_VERSION, 0) != version) return
+        val changed = prefs.edit()
+            .putBoolean(ACTIVATION_IN_PROGRESS, false)
+            .putBoolean(ACTIVE_HEALTHY, true)
+            .commit()
+        if (changed) {
+            val payload = prefs.getString(ACTIVE, null).orEmpty()
+            recordAudit(context, "health_check_passed", version, payload)
+        }
     }
 
     fun auditHistory(context: Context): JSONArray {
