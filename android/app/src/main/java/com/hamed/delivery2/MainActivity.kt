@@ -904,7 +904,7 @@ private fun HamedDriverApp() {
                     var completed=0
                     var failedStep:Int?=null
                     var failedCapability:String?=null
-                    steps.forEachIndexed { index, step ->
+                    for ((index,step) in steps.withIndex()) {
                         val args=step.arguments
                         val ok=runCatching {
                             when(step.capability) {
@@ -957,7 +957,7 @@ private fun HamedDriverApp() {
                         if(!ok) {
                             failedStep=index
                             failedCapability=step.capability
-                            return@forEachIndexed
+                            break
                         }
                         completed++
                     }
