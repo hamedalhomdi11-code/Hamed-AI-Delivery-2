@@ -110,7 +110,7 @@ class RemoteExperiencePolicyTest {
         val pkg = validPackage().copy(screens = listOf(
             validPackage().screens.first().copy(components = listOf(
                 RemoteUiNode("progress", "progress", value = 0.7f),
-                RemoteUiNode("metric", "metric", text = "Battery", target = "88%")
+                RemoteUiNode("metric", "metric", text = "Battery", valueText = "88%")
             ))
         ))
         assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
