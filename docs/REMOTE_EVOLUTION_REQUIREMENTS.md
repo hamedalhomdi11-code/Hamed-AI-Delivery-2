@@ -484,7 +484,7 @@ This is an implementation record, not a completion claim.
 - The local audit log is bounded and device-local; it is not yet uploaded to a central tamper-evident audit store.
 - The current timer command reuses the existing five-minute hotspot timer and its existing exclusion behavior. A general event-driven workflow scheduler with arbitrary branches/triggers is still not implemented.
 - Screenshot capture/upload/retrieval and the assistant-readable private artifact path remain unimplemented.
-- The capability registry is deployed, but there is still no dedicated connected ChatGPT tool that securely invokes the Render command API and reads results. The registry/API should not be mistaken for that missing tool integration.
+- The capability registry and existing GitHub Actions relay are deployed. The relay provides an assistant-readable command/result path, but it still requires physical Build 59 end-to-end verification.
 - No physical phone end-to-end acceptance test has yet been run for the new remote package, timer, precise location, diagnostics, zoom, route overview, or phased acknowledgements.
 
 
