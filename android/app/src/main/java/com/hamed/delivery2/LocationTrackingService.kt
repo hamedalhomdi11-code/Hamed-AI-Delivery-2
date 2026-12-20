@@ -55,7 +55,11 @@ class LocationTrackingService : Service() {
         createNotificationChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        rotationSensor?.let { sensorManager?.registerListener(rotationListener, it, SensorManager.SENSOR_DELAY_GAME) }
+        val economyMode = getSharedPreferences("driver_core", Context.MODE_PRIVATE).getBoolean("economy_mode", false)
+        rotationSensor?.let {
+            sensorManager?.registerListener(rotationListener, it,
+                if (economyMode) SensorManager.SENSOR_DELAY_UI else SensorManager.SENSOR_DELAY_GAME)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -188,7 +192,14 @@ class LocationTrackingService : Service() {
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         }
         try {
-            manager.requestLocationUpdates(provider, 1000L, 0f, callback, Looper.getMainLooper())
+            val economyMode = prefs.getBoolean("economy_mode", false)
+            manager.requestLocationUpdates(
+                provider,
+                if (economyMode) 2500L else 1000L,
+                if (economyMode) 3f else 0f,
+                callback,
+                Looper.getMainLooper()
+            )
             locationManager = manager
             listener = callback
         } catch (_: SecurityException) {
