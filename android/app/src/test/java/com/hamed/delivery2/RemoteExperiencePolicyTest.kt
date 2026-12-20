@@ -87,6 +87,16 @@ class RemoteExperiencePolicyTest {
         assertNull(RemoteExperiencePolicy.validateModel(pkg))
     }
 
+    @Test fun acceptsRemoteWaitTimerCapabilities() {
+        val pkg = validPackage().copy(screens = listOf(
+            validPackage().screens.first().copy(components = listOf(
+                RemoteUiNode("start", "button", text = "start timer", action = "start_wait_timer"),
+                RemoteUiNode("stop", "button", text = "stop timer", action = "stop_wait_timer")
+            ))
+        ))
+        assertNotNull(RemoteExperiencePolicy.validateModel(pkg))
+    }
+
     @Test fun rejectsDuplicateScreenIds() {
         val pkg = validPackage().copy(screens = listOf(
             validPackage().screens.first(),
