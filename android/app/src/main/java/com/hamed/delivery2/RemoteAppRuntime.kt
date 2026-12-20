@@ -230,12 +230,13 @@ object RemoteAppRuntime {
             "map.zoom_in", "map.zoom_out", "map.recenter", "map.fit_route", "map.set_zoom",
             "hotspots.refresh", "hotspots.select", "dashboard.open", "wait_timer.start", "wait_timer.stop"
         )
-        capabilityArguments.filterKeys { it in bridgeCapabilities }.forEach { (id, spec) ->
+        capabilityArguments.forEach { (id, spec) ->
             put(JSONObject()
                 .put("id", id)
                 .put("arguments", JSONArray(spec.allowed.sorted()))
                 .put("required_arguments", JSONArray(spec.required.sorted()))
-                .put("remote_composable", true))
+                .put("remote_composable", true)
+                .put("bridge_command", id in bridgeCapabilities))
         }
     }
 }
