@@ -27,6 +27,11 @@ class RemoteConfigClientTest {
         assertEquals("diagnostic_self_check",workflow.first().action)
     }
 
+    @Test fun economyModeReducesRemoteConfigPollingFrequency() {
+        assertEquals(60*60*1000L,remoteConfigPollIntervalMillis(true))
+        assertEquals(15*60*1000L,remoteConfigPollIntervalMillis(false))
+    }
+
     @Test fun duplicateWorkflowIdsAreIgnored() {
         val rows=listOf(
             mapOf("id" to "same","action" to "fit_route","label_ar" to "أ","label_en" to "A"),
