@@ -420,7 +420,7 @@ object CourierRules {
         val distinctBonus=(knownBrands-1).coerceAtLeast(0)*distinctBrandBonus
         val multiplier=1.0+tier1*tier1BrandWeight+tier2*tier2BrandWeight+tier3*tier3BrandWeight+distinctBonus
         val density=ln(places.size.toDouble()+1.0)
-        val compactness=1.0/(1.0+(radiusMeters/300.0).coerceAtLeast(0.0))
+        val compactness=1.0/(1.0+(radiusMeters/compactnessScaleMeters).coerceAtLeast(0.0))
         return density*compactness*multiplier*1000.0
     }
 
