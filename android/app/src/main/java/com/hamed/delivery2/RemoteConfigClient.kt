@@ -15,8 +15,22 @@ import javax.crypto.spec.SecretKeySpec
  */
 data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
 
+object RemoteWorkflowPolicy {
+    private val allowedActions=setOf("fit_route","recenter_map","show_dashboard")
+    fun validate(rows:List<Map<String,String>>):List<RemoteWorkflow> {
+        val seen=mutableSetOf<String>()
+        return rows.take(8).mapNotNull { row ->
+            val id=row["id"].orEmpty().take(64)
+            val action=row["action"].orEmpty()
+            val labelAr=row["label_ar"].orEmpty().take(80)
+            val labelEn=row["label_en"].orEmpty().take(80)
+            if(id.isBlank() || id in seen || action !in allowedActions || labelAr.isBlank() || labelEn.isBlank()) null
+            else { seen.add(id); RemoteWorkflow(id,labelAr,labelEn,action) }
+        }
+    }
+}
+
 object RemoteConfigClient {
-    private val allowedWorkflowActions=setOf("fit_route","recenter_map","show_dashboard")
     private const val PREFS = "hamed_remote_config"
     private const val PAYLOAD_KEY = "signed_payload"
     private const val SIGNATURE_KEY = "signature"
@@ -54,20 +68,12 @@ object RemoteConfigClient {
 
     fun workflows(config: JSONObject?): List<RemoteWorkflow> {
         val array=config?.optJSONArray("workflows") ?: return emptyList()
-        val seen=mutableSetOf<String>()
-        val result=mutableListOf<RemoteWorkflow>()
-        for(index in 0 until minOf(array.length(),8)) {
-            val item=array.optJSONObject(index) ?: continue
-            val id=item.optString("id").take(64)
-            val action=item.optString("action")
-            if(id.isBlank() || id in seen || action !in allowedWorkflowActions) continue
-            val labelAr=item.optString("label_ar").take(80)
-            val labelEn=item.optString("label_en").take(80)
-            if(labelAr.isBlank() || labelEn.isBlank()) continue
-            seen.add(id)
-            result.add(RemoteWorkflow(id,labelAr,labelEn,action))
+        val rows=(0 until minOf(array.length(),8)).mapNotNull { index ->
+            val item=array.optJSONObject(index) ?: return@mapNotNull null
+            mapOf("id" to item.optString("id"),"action" to item.optString("action"),
+                "label_ar" to item.optString("label_ar"),"label_en" to item.optString("label_en"))
         }
-        return result
+        return RemoteWorkflowPolicy.validate(rows)
     }
 
     fun cached(context: Context, deviceToken: String): JSONObject? {
@@ -82,17 +88,23 @@ object RemoteConfigClient {
         return config
     }
 
-    internal fun verifyPayload(payload: String, signature: String, token: String): JSONObject? = runCatching {
+    internal fun verifyHmacPayload(payload: String, signature: String, token: String): ByteArray? = runCatching {
         val bytes = java.util.Base64.getDecoder().decode(payload)
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8), "HmacSHA256"))
         val expected = mac.doFinal(bytes)
         val supplied = signature.chunked(2).mapNotNull { it.toIntOrNull(16)?.toByte() }.toByteArray()
         if (!MessageDigest.isEqual(expected, supplied)) return null
-        val config = JSONObject(bytes.toString(Charsets.UTF_8))
-        if (config.optInt("schema_version", -1) != 1) return null
-        config
+        bytes
     }.getOrNull()
+
+    internal fun verifyPayload(payload: String, signature: String, token: String): JSONObject? {
+        val bytes=verifyHmacPayload(payload,signature,token) ?: return null
+        return runCatching {
+            val config=JSONObject(bytes.toString(Charsets.UTF_8))
+            if(config.optInt("schema_version",-1)!=1) null else config
+        }.getOrNull()
+    }
 
     private fun applyFeaturePolicy(context: Context, config: JSONObject) {
         val features = config.optJSONObject("features") ?: JSONObject()
