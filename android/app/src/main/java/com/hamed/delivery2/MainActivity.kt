@@ -924,8 +924,9 @@ private fun HamedDriverApp() {
                                 }
                                 "map.recenter" -> {
                                     val fix=DriverLocation.current ?: error("Current location unavailable")
+                                    val activeMap=map ?: error("Map is unavailable")
                                     followMe=true
-                                    map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
                                     true
                                 }
                                 "map.fit_route" -> {
