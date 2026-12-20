@@ -1918,6 +1918,70 @@ private fun HamedDriverApp() {
                     onClose={ remoteExperienceActive=false },
                     onCapability={ capability -> runRemoteWorkflow(capability) }
                 )
+            } else if(showRemoteExperiencePreview && stagedRemoteRuntimeExperience!=null) {
+                RemoteAppRuntimeHost(
+                    packageData=stagedRemoteRuntimeExperience!!,
+                    isStaged=true,
+                    onCapability={ capability,args ->
+                        when(capability) {
+                            "map.zoom_in" -> if(map!=null) { runRemoteWorkflow("zoom_in");true } else false
+                            "map.zoom_out" -> if(map!=null) { runRemoteWorkflow("zoom_out");true } else false
+                            "map.set_zoom" -> map?.let { activeMap ->
+                                activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.zoomTo(args.optDouble("zoom")))
+                                true
+                            } ?: false
+                            "map.recenter" -> DriverLocation.current?.let { fix ->
+                                map?.let { activeMap ->
+                                    followMe=true
+                                    activeMap.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),17.4))
+                                    true
+                                } ?: false
+                            } ?: false
+                            "map.fit_route" -> if(map!=null && route!=null) { runRemoteWorkflow("fit_route");true } else false
+                            "hotspots.refresh" -> if(DriverLocation.current!=null) { recalculate(force=true);true } else false
+                            "dashboard.open" -> { showPlaces=true;true }
+                            "wait_timer.start" -> if(workActive && autoMode && !orderActive && !externalNavigationActive && target!=null) {
+                                if(targetArrivalAt==0L) { targetArrivalAt=System.currentTimeMillis();dwellSecondsLeft=300 }
+                                true
+                            } else false
+                            "wait_timer.stop" -> { targetArrivalAt=0L;dwellSecondsLeft=300;true }
+                            else -> false
+                        }
+                    },
+                    mapContent={ RemoteRuntimeMapSlot(gpsFix,clusters,route,isDarkTheme) },
+                    hotspotContent={
+                        LazyColumn(modifier=Modifier.fillMaxWidth().height(260.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                            items(clusters.take(30)) { cluster ->
+                                Surface(color=Deep,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text=(if(arabic) "تجمع " else "Cluster ")+cluster.id+" · "+cluster.count+(if(arabic) " مطاعم" else " restaurants"),
+                                        modifier=Modifier.padding(10.dp),color=White,fontSize=13.sp
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onClose={ showRemoteExperiencePreview=false },
+                    onActivate={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank() && stagedRemoteExperience!=null) scope.launch {
+                            val runtimeActivated=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.activateStaged(context,token) }
+                            val experienceActivated=withContext(Dispatchers.IO) { RemoteExperienceClient.activateStaged(context,token) }
+                            if(runtimeActivated!=null && experienceActivated!=null) {
+                                remoteRuntimeExperience=runtimeActivated
+                                remoteExperience=experienceActivated
+                                stagedRemoteRuntimeExperience=null
+                                stagedRemoteExperience=null
+                                remoteExperienceActive=experienceActivated.replaceHome
+                                showRemoteExperiencePreview=false
+                            } else {
+                                if(runtimeActivated!=null) withContext(Dispatchers.IO) { RemoteAppRuntimeClient.rollback(context,token) }
+                                if(experienceActivated!=null) withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                                status=if(arabic) "فشل تفعيل الحزمة المتوافقة؛ لم يتم اعتماد التغيير" else "Compatible package activation failed; change was not committed"
+                            }
+                        }
+                    }
+                )
             } else if(showRemoteExperiencePreview && (stagedRemoteExperience ?: remoteExperience)!=null) {
                 RemoteExperienceHost(
                     experience=(stagedRemoteExperience ?: remoteExperience)!!,
