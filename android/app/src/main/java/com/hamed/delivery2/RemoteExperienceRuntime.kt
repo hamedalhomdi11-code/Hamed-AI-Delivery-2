@@ -21,6 +21,7 @@ data class RemoteUiNode(
     val spacingDp: Int = 8,
     val paddingDp: Int = 12,
     val value: Float = 0f,
+    val valueText: String = "",
     val tone: String = "primary"
 )
 
@@ -96,6 +97,7 @@ object RemoteExperiencePolicy {
             spacingDp = raw.optInt("spacing_dp", 8),
             paddingDp = raw.optInt("padding_dp", 12),
             value = raw.optDouble("value", 0.0).toFloat(),
+            valueText = raw.optString("value_text"),
             tone = raw.optString("tone", "primary")
         )
     }
@@ -124,7 +126,7 @@ object RemoteExperiencePolicy {
                 require(node.tone in tones)
                 require(node.spacingDp in 0..32 && node.paddingDp in 0..32)
                 require(node.value.isFinite() && node.value in 0f..1f)
-                require(node.text.length <= MAX_TEXT)
+                require(node.text.length <= MAX_TEXT && node.valueText.length <= MAX_TEXT)
                 if (node.type == "button") {
                     require(node.text.isNotBlank())
                     require(node.action in actions)
