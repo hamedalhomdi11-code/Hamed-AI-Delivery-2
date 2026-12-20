@@ -1957,6 +1957,7 @@ private fun HamedDriverApp() {
                         }
                     },
                     onClose={ remoteExperienceActive=false },
+                    arabic=arabic,
                     canRollback=RemoteAppRuntimeClient.hasRollback(context),
                     onRollback={
                         val token=bridgeToken
@@ -2060,6 +2061,7 @@ private fun HamedDriverApp() {
                         }
                     },
                     onClose={ showRemoteExperiencePreview=false },
+                    arabic=arabic,
                     onActivate={
                         val token=bridgeToken
                         if(!token.isNullOrBlank() && stagedRemoteExperience!=null) scope.launch {
