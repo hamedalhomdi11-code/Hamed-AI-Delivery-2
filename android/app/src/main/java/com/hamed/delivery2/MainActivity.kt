@@ -1568,7 +1568,18 @@ private fun HamedDriverApp() {
                 RemoteExperienceHost(
                     experience=remoteExperience!!,
                     isStaged=false,
+                    canRollback=RemoteExperienceClient.hasRollback(context),
                     onActivate={},
+                    onRollback={
+                        val token=bridgeToken
+                        if(!token.isNullOrBlank()) scope.launch {
+                            val restored=withContext(Dispatchers.IO) { RemoteExperienceClient.rollback(context,token) }
+                            if(restored!=null) {
+                                remoteExperience=restored
+                                remoteExperienceActive=restored.replaceHome
+                            }
+                        }
+                    },
                     onHealthy={ remoteExperience?.let { RemoteExperienceClient.markHealthy(context,it.version) } },
                     onClose={ remoteExperienceActive=false },
                     onCapability={ capability -> runRemoteWorkflow(capability) }
@@ -1577,6 +1588,9 @@ private fun HamedDriverApp() {
                 RemoteExperienceHost(
                     experience=(stagedRemoteExperience ?: remoteExperience)!!,
                     isStaged=stagedRemoteExperience!=null,
+                    canRollback=false,
+                    onActivate={},
+                    onRollback={},
                     onHealthy={},
                     onActivate={
                         val token=bridgeToken
