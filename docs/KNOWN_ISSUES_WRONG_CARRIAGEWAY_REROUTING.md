@@ -171,3 +171,61 @@ This is the preferred architecture to investigate and design:
 Important distinction: editable internal files can drive data, declarative UI, rules, and workflows, and a preinstalled interpreter can support a deliberately designed extension language. They cannot automatically turn arbitrary downloaded Kotlin/Java/native binaries into unrestricted new Android capabilities. New native OS permissions, services, libraries, or APIs absent from the fixed shell may still be impossible to add without an app update. Any downloaded executable/script content must be reviewed against Android security and the app's distribution-policy requirements; do not implement arbitrary remote code execution.
 
 **Next design deliverable:** a concrete architecture and file/package format for Hamed AI Delivery 2, including the stable shell's capability API, remotely editable package structure, module limits, signing, staged activation, rollback, offline mode, and a matrix of which changes can be made through Render without reinstalling. No implementation or test has yet been completed.
+
+
+---
+
+## Issue 4 — Remote diagnostic system / always-on flight recorder
+
+**Working name:** Hamed AI Diagnostic & Flight Recorder  
+**Status:** Recorded as a required subsystem; not implemented or tested yet.
+
+### User's requested outcome
+Build an independently managed diagnostic/observability subsystem inside Hamed AI Delivery 2, connected to the app and remotely manageable through the existing Render control plane. It should continuously capture enough structured evidence to diagnose faults even when the user can only describe the symptom briefly (for example, “the app took me off route” or “the arrow pointed the wrong way”).
+
+The subsystem should act as the app's health monitor, diagnostic doctor, and black box. It should support remote configuration of diagnostic levels, extraction/query of records, analysis, and controlled remediation workflows.
+
+### Required diagnostic coverage
+Capture timestamped, correlated events for:
+- Raw location fixes as received from Android location providers: provider, timestamp, latitude/longitude, horizontal accuracy, speed, bearing/heading, altitude where available, mock/stale flags, and permission/provider state. Preserve distinction between raw measurements and app-filtered/accepted position.
+- Every location filtering and map-matching decision: accepted/rejected fixes, rejection reason, confidence, snapped road/segment identifier where available, direction match, candidate road alternatives, and why a candidate was selected.
+- Navigation state transitions: route requested/received/updated, route geometry/version, route progress, off-route detection, reroute trigger, reroute alternatives and selected route, one-way/legal-connectivity decisions where available, destination/arrival state, and camera/follow-mode changes.
+- Driver arrow and camera state: rendered/target coordinates, heading, bearing, zoom, tilt, follow state, route overview state, and timing of updates.
+- Bridge and remote-control events: command ID/type, received/validated/executed/rejected status, timestamps, acknowledgement/error, app/backend connectivity, configuration/module version.
+- App health/performance: crashes, handled exceptions, ANRs where observable, service restarts, memory pressure, battery state/consumption indicators where available, network loss/latency, queue/backlog, and storage pressure.
+- Relevant app actions and state transitions sufficient to reconstruct a timeline, including app version, device/OS metadata at an appropriately minimized level, and diagnostic correlation/session IDs.
+
+### Required remote capabilities
+- Remotely enable/disable diagnostic categories and set sampling/verbosity levels.
+- Query and export time-bounded diagnostic sessions and timelines through authenticated access.
+- Run safe diagnostic reports and compare raw GPS, filtered GPS, map-matched position, route geometry, and rendered arrow/camera state.
+- Detect anomalies automatically (GPS jumps, stale fixes, heading reversals, parallel/opposite carriageway snaps, route oscillation, unexpected reroute loops, bridge command failures, and repeated service restarts).
+- Generate a probable root-cause report with evidence, confidence, and recommended corrective action.
+- Support remotely managed diagnostic rules and alert thresholds.
+- Support controlled, reversible remote remediation only through explicitly approved app capabilities; record the before/after state and outcome.
+
+### Proposed additions that increase value
+1. **Event timeline / replay:** reconstruct a navigation session on a map from timestamped raw GPS, accepted GPS, matched road, route, reroute, arrow, and camera events.
+2. **Automatic incident bundles:** when an anomaly is detected, preserve a bounded pre-event and post-event window so the lead-up and aftermath are not lost.
+3. **Diagnostic health dashboard:** show device/app connectivity, GPS quality, route-match confidence, navigation state, app version, service health, log backlog, and last successful upload.
+4. **Remote test mode:** execute non-destructive checks of GPS freshness, permissions, providers, route engine, bridge, and configuration compatibility.
+5. **Regression signatures:** compare new incidents with known issues and previously fixed failures to detect recurrence.
+6. **Safe repair proposals:** prepare a proposed config/rule adjustment, explain its expected effect, request authorization where needed, roll out gradually, and automatically roll back if health checks fail.
+
+### Privacy, safety, and reliability requirements
+“Always recording” means continuous structured diagnostics, not indiscriminate capture of every byte or personal activity. Do not record microphone audio, unrelated app contents, passwords, tokens, message contents, or unnecessary personal data. Location history is highly sensitive: encrypt it in transit and at rest, restrict access to authenticated authorized operators, use short configurable retention with user-visible controls, and provide pause/delete/export controls as appropriate. Minimize or pseudonymize device identifiers. Never expose secrets in logs.
+
+Use a bounded local ring buffer with disk quotas, priority levels, upload batching, retry/backoff, and Wi-Fi/mobile-data controls. Preserve high-value anomaly evidence when storage is constrained. Continue safe navigation if diagnostics or Render are unavailable. Clearly indicate when logging is paused, sampled, delayed, or unable to upload.
+
+Because Android restricts background work and location collection, continuous location diagnostics must operate only within the app's legitimate location permission and foreground-service model, with clear user awareness and platform-compliant notification/controls. Do not promise collection when OS permissions are denied or the app/service is forcibly stopped.
+
+### Acceptance tests
+1. A navigation test session produces a correlated timeline separating raw GPS, filtered GPS, map-matched road, route, reroute, arrow, and camera events.
+2. An induced GPS jump and an opposite-carriageway snap are detected and retained with the relevant decision evidence.
+3. A user can report a symptom in plain language and the diagnostic service can retrieve the corresponding session and produce an evidence-based root-cause report.
+4. Remote diagnostic settings can be changed securely and the app reports the active policy/version.
+5. Logs are bounded, encrypted, privacy-filtered, and continue to respect battery, data, and storage limits.
+6. If Render/network is unavailable, local buffering continues within quota and later uploads without blocking navigation.
+7. Remote remediation is authenticated, authorized, auditable, reversible, and cannot bypass native Android permission/security boundaries.
+
+**Implementation boundary:** This is a new app + backend subsystem. The existing bridge can carry control commands, but it does not currently provide this diagnostic recorder, telemetry schema, replay, or root-cause analysis.
