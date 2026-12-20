@@ -26,6 +26,12 @@ class GpsDiagnosticAdvisorTest {
         assertTrue(advice.reversible)
     }
 
+    @Test fun disabledLocationProviderAdviceIsActionable() {
+        val advice=GpsDiagnosticAdvisor.advice("gps_provider_disabled")!!
+        assertTrue(advice.action.contains("Enable device location services"))
+        assertEquals(0.99,advice.confidence,0.0)
+    }
+
     @Test fun unknownDiagnosticHasNoInventedAdvice() {
         assertEquals(null, GpsDiagnosticAdvisor.advice("unknown_event"))
     }
