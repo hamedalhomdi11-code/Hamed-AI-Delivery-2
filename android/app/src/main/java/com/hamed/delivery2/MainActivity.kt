@@ -1130,8 +1130,11 @@ private fun HamedDriverApp() {
                                         Text("${event.optString("type")}  #${event.optLong("sequence")}",color=White,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
                                         val details=event.optJSONObject("details")
                                         val detail=event.optString("reason").takeIf { it.isNotBlank() }
+                                            ?: event.optString("precheck").takeIf { it.isNotBlank() }
                                             ?: details?.optString("detail")?.takeIf { it.isNotBlank() }
                                             ?: details?.optString("code")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("reason")?.takeIf { it.isNotBlank() }
+                                            ?: details?.optString("action")?.takeIf { it.isNotBlank() }
                                             ?: details?.optString("event").orEmpty()
                                         Text(detail,color=Soft,fontSize=10.sp,maxLines=2)
                                         Text(event.optLong("event_time_ms").let { if(it>0) java.text.DateFormat.getTimeInstance().format(java.util.Date(it)) else "" },color=Soft.copy(alpha=.7f),fontSize=9.sp)
