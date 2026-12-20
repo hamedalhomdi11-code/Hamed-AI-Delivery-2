@@ -3,6 +3,7 @@ package com.hamed.delivery2
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -23,6 +24,7 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
@@ -102,6 +104,15 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+private fun Context.findComponentActivity(): ComponentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is ComponentActivity) return current
+        current = current.baseContext
+    }
+    return current as? ComponentActivity
+}
 
 private var Night by mutableStateOf(Color(0xFF06102B))
 private var Deep by mutableStateOf(Color(0xFF0B1B45))
@@ -711,7 +722,18 @@ private fun HamedDriverApp() {
                         }
                         if(autoStartAfterPreview && overviewShown) {
                             kotlinx.coroutines.delay(4000L)
-                            if(requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
+                            val foreground=context.findComponentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED)==true
+                            if(!foreground && requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
+                                routePreviewActive=false
+                                externalNavigationActive=false
+                                followMe=false
+                                status=if(arabic) "أُلغيت الملاحة لأن التطبيق لم يعد في الواجهة" else "Navigation cancelled because the app is no longer in the foreground"
+                                if(!bridgeCommandId.isNullOrBlank()) {
+                                    HamedBridgeClient.acknowledgeResult(bridgeCommandId,false,JSONObject()
+                                        .put("status","cancelled").put("reason","app_not_foreground"))
+                                    if(pendingAutoStartCommandId==bridgeCommandId) pendingAutoStartCommandId=null
+                                }
+                            } else if(requestToken==routeRequestToken && target?.id==destination.id && routePreviewActive) {
                                 val currentFix=DriverLocation.current ?: loc
                                 val initialFrame=navigationCore.start(bundle.roadRoute,currentFix.toNavigationFixV3())
                                 routePreviewActive=false
