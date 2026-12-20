@@ -167,3 +167,17 @@ This section distinguishes code present on the integration branch from verified 
 - Diagnostics remain local and encrypted; no location trace is uploaded automatically.
 - Remote configuration can change only declared, validated settings/feature flags. New native Android capabilities still require an APK update.
 - A successful CI build does not substitute for road testing on the user's phone.
+
+
+## 9. Implementation checkpoint — 2026-12-20
+
+Implementation is underway on isolated branch `feature/promise-runtime-phase1`; `main` has not been modified. The remote experience runtime, declarative Compose renderer, signed package fetch/cache, capability model validation, structured location/time/diagnostic results, remote map zoom, and route-overview-before-navigation flow have been added. The backend feature branch `feature/remote-experience-api` adds the signed package endpoint and capability registry.
+
+Automated evidence:
+- Android run `50654932279` succeeded at commit `1c62fdb6cd14156f5cc396364ab521b22ba9def9`, including unit tests, APK build, signature/package checks, and Riyadh database verification.
+- Backend run `50655042404` succeeded, including Python compile and API unit tests.
+- Android commits after `1c62fdb6` were still undergoing CI at the time of this checkpoint.
+- Backend branch has not been merged into the Render service branch or deployed.
+- No physical-device test has yet been completed; therefore no feature in this checkpoint is claimed as field-verified or release-complete.
+
+Next gates: finish and pass CI on the latest Android head; deploy the backend API only after its PR is reviewed; then run correlated phone/backend tests. Continue with screenshot capture/retrieval, remote timer/workflow engine, staged activation/rollback, full capability integration, offline recovery, and the remaining physical-device acceptance tests.
