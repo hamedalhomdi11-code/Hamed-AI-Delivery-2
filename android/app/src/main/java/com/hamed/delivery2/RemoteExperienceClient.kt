@@ -95,7 +95,7 @@ object RemoteExperienceClient {
             .remove(STAGED_SIGNATURE)
             .remove(STAGED_VERSION)
             .commit()
-        if (committed) candidate else null
+        return if (committed) candidate else null
     }
 
     fun rollback(context: Context, deviceToken: String): RemoteExperiencePackage? {
