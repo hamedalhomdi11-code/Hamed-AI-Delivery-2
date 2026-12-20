@@ -893,10 +893,7 @@ private fun HamedDriverApp() {
             }
             "get_remote_evolution_status" -> {
                 val active=remoteExperience
-                val staged=withContext(Dispatchers.IO) {
-                    val token=bridgeToken
-                    if(token.isNullOrBlank()) null else RemoteExperienceClient.staged(context,token)
-                }
+                val staged=stagedRemoteExperience
                 HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
                     .put("status","success")
                     .put("bridge_connected",HamedBridgeClient.connected)
