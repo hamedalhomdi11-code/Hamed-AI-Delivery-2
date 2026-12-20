@@ -271,6 +271,7 @@ private fun HamedDriverApp() {
     var diagnosticEvents by remember { mutableStateOf(emptyList<JSONObject>()) }
     var diagnosticsLoading by remember { mutableStateOf(false) }
     var diagnosticsPaused by remember { mutableStateOf(GpsBlackBox.isPaused(context)) }
+    var blackBoxRetentionMb by remember { mutableIntStateOf(GpsBlackBox.retentionMegabytes(context)) }
     var learningPaused by remember { mutableStateOf(ClusterLearningStore.isPaused()) }
     var confirmDiagnosticReset by remember { mutableStateOf(false) }
     var replayPoints by remember { mutableStateOf(emptyList<Pair<Double,Double>>()) }
@@ -280,7 +281,7 @@ private fun HamedDriverApp() {
     fun refreshDiagnostics() {
         scope.launch {
             diagnosticsLoading=true
-            diagnosticEvents=runCatching { withContext(Dispatchers.IO) { GpsBlackBox.readEvents(context, 500) } }.getOrDefault(emptyList())
+            diagnosticEvents=runCatching { withContext(Dispatchers.IO) { GpsBlackBox.readEvents(context, 5000) } }.getOrDefault(emptyList())
             diagnosticsPaused=GpsBlackBox.isPaused(context)
             diagnosticsLoading=false
         }
@@ -1005,6 +1006,14 @@ private fun HamedDriverApp() {
                             else (if(arabic) "التسجيل يعمل · ${diagnosticEvents.size} حدث مقروء" else "Recording active · ${diagnosticEvents.size} events read"),
                             color=if(diagnosticsPaused) Color(0xFFFFC36B) else Lime,fontSize=12.sp
                         )
+                        Text(
+                            (if(arabic) "حد الاحتفاظ بالسجلات: " else "Log retention limit: ")+blackBoxRetentionMb+" MB",
+                            color=Soft,fontSize=10.sp
+                        )
+                        Slider(value=blackBoxRetentionMb.toFloat(),onValueChange={
+                            blackBoxRetentionMb=it.toInt().coerceIn(1,8)
+                            GpsBlackBox.setRetentionMegabytes(context,blackBoxRetentionMb)
+                        },valueRange=1f..8f,steps=6)
                         Text(
                             (if(arabic) "أحداث تعذر حفظها: " else "Events not recorded: ")+GpsBlackBox.droppedEventCount(),
                             color=if(GpsBlackBox.droppedEventCount()>0) Color(0xFFFFC36B) else Soft,fontSize=9.sp
