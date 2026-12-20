@@ -1002,11 +1002,15 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
                 } else scope.launch {
                     val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    val runtimeFetched=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
                     stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
-                    HamedBridgeClient.acknowledgeResult(commandId,fetched!=null,JSONObject()
-                        .put("status",if(fetched!=null) "staged" else "no_new_package")
+                    stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
+                    HamedBridgeClient.acknowledgeResult(commandId,fetched!=null || runtimeFetched!=null,JSONObject()
+                        .put("status",if(fetched!=null || runtimeFetched!=null) "staged" else "no_new_package")
                         .put("staged_version",stagedRemoteExperience?.version ?: 0)
-                        .put("active_version",remoteExperience?.version ?: 0))
+                        .put("runtime_staged_version",stagedRemoteRuntimeExperience?.version ?: 0)
+                        .put("active_version",remoteExperience?.version ?: 0)
+                        .put("runtime_active_version",remoteRuntimeExperience?.version ?: 0))
                 }
             }
             "preview_remote_experience" -> {
@@ -1015,14 +1019,20 @@ private fun HamedDriverApp() {
                     HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","not_paired"))
                 } else scope.launch {
                     val fetched=withContext(Dispatchers.IO) { RemoteExperienceClient.fetch(context,token) }
+                    val runtimeFetched=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.fetch(context,token) }
                     stagedRemoteExperience=withContext(Dispatchers.IO) { RemoteExperienceClient.staged(context,token) }
+                    stagedRemoteRuntimeExperience=withContext(Dispatchers.IO) { RemoteAppRuntimeClient.staged(context,token) }
                     val candidate=stagedRemoteExperience ?: remoteExperience
-                    if(candidate!=null) {
+                    if(candidate!=null && stagedRemoteRuntimeExperience!=null) {
                         showRemoteExperiencePreview=true
                         HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject()
                             .put("status","preview_opened").put("package_version",candidate.version)
+                            .put("runtime_package_version",stagedRemoteRuntimeExperience?.version ?: 0)
                             .put("is_staged",stagedRemoteExperience!=null))
-                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","no_package_available"))
+                    } else HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject()
+                        .put("status","no_compatible_runtime_package")
+                        .put("ui_package_available",candidate!=null)
+                        .put("runtime_package_available",stagedRemoteRuntimeExperience!=null))
                 }
             }
             "activate_remote_experience" -> {
