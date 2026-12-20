@@ -1,7 +1,6 @@
 package com.hamed.delivery2
 
 import android.content.Context
-import android.util.Base64
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -83,8 +82,8 @@ object RemoteConfigClient {
         return config
     }
 
-    private fun verifyPayload(payload: String, signature: String, token: String): JSONObject? {
-        val bytes = Base64.decode(payload, Base64.DEFAULT)
+    internal fun verifyPayload(payload: String, signature: String, token: String): JSONObject? = runCatching {
+        val bytes = java.util.Base64.getDecoder().decode(payload)
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8), "HmacSHA256"))
         val expected = mac.doFinal(bytes)
@@ -92,8 +91,8 @@ object RemoteConfigClient {
         if (!MessageDigest.isEqual(expected, supplied)) return null
         val config = JSONObject(bytes.toString(Charsets.UTF_8))
         if (config.optInt("schema_version", -1) != 1) return null
-        return config
-    }
+        config
+    }.getOrNull()
 
     private fun applyFeaturePolicy(context: Context, config: JSONObject) {
         val features = config.optJSONObject("features") ?: JSONObject()
