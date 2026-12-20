@@ -36,7 +36,7 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
         val bearingQuery = heading?.let { "&bearings=${it.toInt().coerceIn(0,359)},45;" } ?: ""
         val url = "https://router.project-osrm.org/route/v1/driving/" +
             "${origin.point.lon},${origin.point.lat};${destination.lon},${destination.lat}" +
-            "?overview=full&geometries=geojson&steps=true&alternatives=${if(economyMode) 1 else 3}&continue_straight=false${bearingQuery}"
+            "?overview=full&geometries=geojson&steps=true&alternatives=${routeAlternativesForEconomyMode(economyMode)}&continue_straight=false${bearingQuery}"
         val request = Request.Builder().url(url)
             .header("User-Agent", "Hamed-AI-Delivery-2/3.0")
             .build()
@@ -155,6 +155,8 @@ object RiyadhRoutingProviderV3 : RoutingProviderV3 {
 
 
 /** Lower is better. Direction is ignored when speed/accuracy make course unreliable. */
+internal fun routeAlternativesForEconomyMode(economyMode:Boolean):Int = if(economyMode) 1 else 3
+
 internal fun routeCandidateScore(
     origin: LocationFixV3,
     routePoints: List<GeoPointV3>,

@@ -13,6 +13,9 @@ import javax.crypto.spec.SecretKeySpec
  * Fetches declarative configuration only. It cannot download or execute native code.
  * The payload is HMAC-verified with the existing per-device bridge token before use.
  */
+internal fun remoteConfigPollIntervalMillis(economyMode:Boolean):Long =
+    if(economyMode) 60*60*1000L else 15*60*1000L
+
 data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
 
 object RemoteWorkflowPolicy {
