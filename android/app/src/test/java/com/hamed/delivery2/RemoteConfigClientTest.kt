@@ -19,6 +19,14 @@ class RemoteConfigClientTest {
         assertEquals("show_dashboard",workflows[1].action)
     }
 
+    @Test fun safeDiagnosticSelfCheckIsAnAllowedRemoteWorkflow() {
+        val workflow=RemoteWorkflowPolicy.validate(listOf(
+            mapOf("id" to "selfcheck","action" to "diagnostic_self_check","label_ar" to "فحص","label_en" to "Self-check")
+        ))
+        assertEquals(1,workflow.size)
+        assertEquals("diagnostic_self_check",workflow.first().action)
+    }
+
     @Test fun duplicateWorkflowIdsAreIgnored() {
         val rows=listOf(
             mapOf("id" to "same","action" to "fit_route","label_ar" to "أ","label_en" to "A"),
