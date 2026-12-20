@@ -1880,7 +1880,7 @@ private fun HamedDriverApp() {
                             else -> false
                         }
                     },
-                    mapContent={ RemoteRuntimeMapSlot(gpsFix,clusters,route,isDarkTheme) },
+                    mapContent={ mapProperties -> RemoteRuntimeMapSlot(gpsFix,clusters,route,isDarkTheme,mapProperties.optDouble("map_zoom",13.8)) },
                     hotspotContent={
                         LazyColumn(modifier=Modifier.fillMaxWidth().height(260.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             items(clusters.take(30)) { cluster ->
