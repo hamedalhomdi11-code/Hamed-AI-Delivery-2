@@ -158,7 +158,7 @@ This section distinguishes code present on the integration branch from verified 
 | Remote configuration | Render serves versioned HMAC-signed JSON; Android verifies integrity/compatibility, caches offline, prevents rollback, and renders safe remote workflow buttons for fit-route, recenter and dashboard from a strict local allowlist. | Test on a paired phone; dynamic declarative UI modules, staged activation and rollback remain. No remote native code execution. |
 | Resource economy | User toggle reduces GPS and compass sampling; screen-awake is limited to active work/navigation; offline map download is Wi-Fi-only; diagnostics storage is user-bounded. | Battery/data measurements on target handset and offline route behavior. |
 | Voice | Existing Arabic/English TTS navigation guidance remains. | Voice input/command recognition is not implemented; it requires explicit microphone-permission approval. |
-| Release | Build 58 candidate is on a mainline-based PR; latest Android CI is being rerun after fixes. | Require green CI on the final head, secure release signing, dependency/security review, paired-device config test and real-device/road tests. |
+| Release | Build 58 is merged into main; Android CI run 274 completed successfully, including unit tests, APK build/signature verification and embedded Riyadh DB verification. | Secure production release signing, paired-device Render config verification and real-device/road tests remain. |
 
 ### Current hard limits
 
