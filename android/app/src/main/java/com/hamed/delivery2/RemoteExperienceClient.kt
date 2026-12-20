@@ -3,7 +3,9 @@ package com.hamed.delivery2
 import android.content.Context
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -21,6 +23,7 @@ object RemoteExperienceClient {
     private const val STAGED = "staged_payload"
     private const val STAGED_SIGNATURE = "staged_signature"
     private const val STAGED_VERSION = "staged_version"
+    private const val AUDIT_HISTORY = "audit_history"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -54,7 +57,10 @@ object RemoteExperienceClient {
                     .putString(STAGED_SIGNATURE, signature)
                     .putInt(STAGED_VERSION, parsed.version)
                     .commit()
-                if (saved) parsed else null
+                if (saved) {
+                    recordAudit(context, "staged", parsed.version, payload)
+                    parsed
+                } else null
             }
         }.getOrNull()
     }
@@ -105,12 +111,35 @@ object RemoteExperienceClient {
         val restored = verify(payload, signature, deviceToken, context) ?: return null
         val activePayload = prefs.getString(ACTIVE, null)
         val activeSignature = prefs.getString(ACTIVE_SIGNATURE, null)
-        prefs.edit()
+        val committed = prefs.edit()
             .putString(ACTIVE, payload).putString(ACTIVE_SIGNATURE, signature)
             .putInt(ACTIVE_VERSION, restored.version)
             .putString(LAST_GOOD, activePayload).putString(LAST_GOOD_SIGNATURE, activeSignature)
             .commit()
-        return restored
+        if (committed) recordAudit(context, "rolled_back", restored.version, payload)
+        return if (committed) restored else null
+    }
+
+    fun auditHistory(context: Context): JSONArray {
+        val raw = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(AUDIT_HISTORY, "[]") ?: "[]"
+        return runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+    }
+
+    private fun recordAudit(context: Context, action: String, version: Int, payload: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = runCatching { JSONArray(prefs.getString(AUDIT_HISTORY, "[]") ?: "[]") }.getOrDefault(JSONArray())
+        val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        existing.put(JSONObject()
+            .put("action", action)
+            .put("package_version", version)
+            .put("timestamp", java.time.Instant.now().toString())
+            .put("sha256", digest))
+        val bounded = JSONArray()
+        val start = (existing.length() - 50).coerceAtLeast(0)
+        for (index in start until existing.length()) bounded.put(existing.getJSONObject(index))
+        prefs.edit().putString(AUDIT_HISTORY, bounded.toString()).apply()
     }
 
     private fun verify(payload: String, signature: String, token: String, context: Context): RemoteExperiencePackage? {
