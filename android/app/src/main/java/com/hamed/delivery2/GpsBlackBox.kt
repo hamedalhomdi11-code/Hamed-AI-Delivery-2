@@ -92,9 +92,10 @@ object GpsBlackBox {
             .edit().putBoolean("paused", paused).apply()
     }
 
-    fun isPaused(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean("paused", false)
+    fun isPaused(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getBoolean("paused", false) || !prefs.getBoolean("remote_enabled", true)
+    }
 
     /** Must be called from an IO dispatcher; waits for queued writes before reading. */
     fun readEvents(context: Context, limit: Int = 1000): List<JSONObject> {
