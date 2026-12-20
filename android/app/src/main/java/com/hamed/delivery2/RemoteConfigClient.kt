@@ -14,7 +14,10 @@ import javax.crypto.spec.SecretKeySpec
  * Fetches declarative configuration only. It cannot download or execute native code.
  * The payload is HMAC-verified with the existing per-device bridge token before use.
  */
+data class RemoteWorkflow(val id:String,val labelAr:String,val labelEn:String,val action:String)
+
 object RemoteConfigClient {
+    private val allowedWorkflowActions=setOf("fit_route","recenter_map","show_dashboard")
     private const val PREFS = "hamed_remote_config"
     private const val PAYLOAD_KEY = "signed_payload"
     private const val SIGNATURE_KEY = "signature"
@@ -48,6 +51,24 @@ object RemoteConfigClient {
                 config
             }
         }.getOrNull()
+    }
+
+    fun workflows(config: JSONObject?): List<RemoteWorkflow> {
+        val array=config?.optJSONArray("workflows") ?: return emptyList()
+        val seen=mutableSetOf<String>()
+        val result=mutableListOf<RemoteWorkflow>()
+        for(index in 0 until minOf(array.length(),8)) {
+            val item=array.optJSONObject(index) ?: continue
+            val id=item.optString("id").take(64)
+            val action=item.optString("action")
+            if(id.isBlank() || id in seen || action !in allowedWorkflowActions) continue
+            val labelAr=item.optString("label_ar").take(80)
+            val labelEn=item.optString("label_en").take(80)
+            if(labelAr.isBlank() || labelEn.isBlank()) continue
+            seen.add(id)
+            result.add(RemoteWorkflow(id,labelAr,labelEn,action))
+        }
+        return result
     }
 
     fun cached(context: Context, deviceToken: String): JSONObject? {
