@@ -1290,6 +1290,9 @@ private fun HamedDriverApp() {
             kotlinx.coroutines.delay(remoteConfigPollIntervalMillis(economyMode))
         }
     }
+    LaunchedEffect(remoteConfig) {
+        if(remoteConfig!=null && DriverLocation.current!=null) recalculate(force=true)
+    }
     LaunchedEffect(bridgeToken,economyMode) {
         val token=bridgeToken
         if(token.isNullOrBlank()) { remoteExperience=null; stagedRemoteExperience=null; remoteRuntimeExperience=null; stagedRemoteRuntimeExperience=null; remoteExperienceActive=false; return@LaunchedEffect }
