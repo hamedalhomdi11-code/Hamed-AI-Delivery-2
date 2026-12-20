@@ -1,0 +1,97 @@
+package com.hamed.delivery2
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun RemoteExperienceHost(
+    experience: RemoteExperiencePackage,
+    onClose: () -> Unit,
+    onCapability: (String) -> Unit
+) {
+    var currentScreen by remember(experience.version) { mutableStateOf(experience.entryScreen) }
+    val screen = experience.screen(currentScreen) ?: experience.screen(experience.entryScreen)
+    BackHandler(enabled = true) {
+        if (currentScreen != experience.entryScreen) currentScreen = experience.entryScreen else onClose()
+    }
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(experience.title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(screen?.title.orEmpty(), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                OutlinedButton(onClick = onClose) { Text("إغلاق") }
+            }
+            screen?.components?.forEach { node ->
+                RemoteExperienceNode(node, onNavigate = { currentScreen = it }, onCapability = onCapability)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteExperienceNode(
+    node: RemoteUiNode,
+    onNavigate: (String) -> Unit,
+    onCapability: (String) -> Unit
+) {
+    when (node.type) {
+        "column" -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
+        }
+        "row" -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
+        }
+        "card" -> Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                node.children.forEach { RemoteExperienceNode(it, onNavigate, onCapability) }
+            }
+        }
+        "text" -> Text(
+            text = node.text,
+            fontSize = when (node.variant) { "title" -> 22.sp; "subtitle" -> 16.sp; else -> 14.sp },
+            fontWeight = if (node.variant == "title" || node.variant == "subtitle") FontWeight.Bold else FontWeight.Normal
+        )
+        "button" -> Button(
+            onClick = { if (node.action == "navigate") onNavigate(node.target) else onCapability(node.action) },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(node.text) }
+        "spacer" -> Spacer(Modifier.width(1.dp).height(12.dp))
+    }
+}
