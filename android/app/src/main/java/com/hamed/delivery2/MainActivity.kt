@@ -631,7 +631,9 @@ private fun HamedDriverApp() {
             ClusterEngine.distance(lastClusterRefreshLat,lastClusterRefreshLon,loc.latitude,loc.longitude) else Double.MAX_VALUE
         if(!force && lastClusterRefreshAt>0L && moved<100.0 && now-lastClusterRefreshAt<30_000L) return
         lastClusterRefreshAt=now;lastClusterRefreshLat=loc.latitude;lastClusterRefreshLon=loc.longitude
-        clusters=DriverDatabase.restaurantClusters(loc.latitude,loc.longitude,excluded+additionalExcluded)
+        val nearbyClusters=DriverDatabase.restaurantClusters(loc.latitude,loc.longitude,excluded+additionalExcluded)
+        val remoteRankingRules=remoteConfig?.optJSONObject("ranking")?.optJSONObject("remote_rules")
+        clusters=RemoteClusterRanking.rank(nearbyClusters,loc.latitude,loc.longitude,remoteRankingRules)
         if(workActive && !orderActive && autoMode) {
             val best=clusters.firstOrNull()
             val old=target
