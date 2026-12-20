@@ -1,0 +1,100 @@
+package com.hamed.delivery2
+
+import android.content.Context
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Fetches signed declarative UI packages. A validated package is committed atomically;
+ * the previous known-good package is retained for local rollback and offline recovery.
+ */
+object RemoteExperienceClient {
+    private const val PREFS = "hamed_remote_experience"
+    private const val ACTIVE = "active_payload"
+    private const val ACTIVE_SIGNATURE = "active_signature"
+    private const val LAST_GOOD = "last_good_payload"
+    private const val LAST_GOOD_SIGNATURE = "last_good_signature"
+    private const val ACTIVE_VERSION = "active_version"
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
+        .build()
+
+    fun fetch(context: Context, deviceToken: String): RemoteExperiencePackage? {
+        if (deviceToken.isBlank()) return null
+        return runCatching {
+            val request = Request.Builder()
+                .url("${HamedBridgeClient.BASE_URL}/v1/experience")
+                .header("X-Device-Token", deviceToken)
+                .get().build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val envelope = JSONObject(response.body?.string().orEmpty())
+                val payload = envelope.getString("payload")
+                val signature = envelope.getString("signature")
+                val bytes = RemoteConfigClient.verifyHmacPayload(payload, signature, deviceToken) ?: return null
+                val json = JSONObject(bytes.toString(Charsets.UTF_8))
+                val hostVersion = hostVersionCode(context)
+                val parsed = RemoteExperiencePolicy.parseAndValidate(json, hostVersion) ?: return null
+                val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val currentVersion = prefs.getInt(ACTIVE_VERSION, 0)
+                if (parsed.version < currentVersion) return null
+                if (parsed.version == currentVersion && prefs.getString(ACTIVE, null) != null) return cached(context, deviceToken)
+                val editor = prefs.edit()
+                val oldPayload = prefs.getString(ACTIVE, null)
+                val oldSignature = prefs.getString(ACTIVE_SIGNATURE, null)
+                if (!oldPayload.isNullOrBlank() && !oldSignature.isNullOrBlank()) {
+                    editor.putString(LAST_GOOD, oldPayload).putString(LAST_GOOD_SIGNATURE, oldSignature)
+                }
+                if (editor.putString(ACTIVE, payload)
+                        .putString(ACTIVE_SIGNATURE, signature)
+                        .putInt(ACTIVE_VERSION, parsed.version)
+                        .commit()) parsed else null
+            }
+        }.getOrNull()
+    }
+
+    fun cached(context: Context, deviceToken: String): RemoteExperiencePackage? {
+        if (deviceToken.isBlank()) return null
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val payload = prefs.getString(ACTIVE, null) ?: return null
+        val signature = prefs.getString(ACTIVE_SIGNATURE, null) ?: return null
+        return verify(payload, signature, deviceToken, context)
+            ?: rollback(context, deviceToken)
+    }
+
+    fun rollback(context: Context, deviceToken: String): RemoteExperiencePackage? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val payload = prefs.getString(LAST_GOOD, null) ?: return null
+        val signature = prefs.getString(LAST_GOOD_SIGNATURE, null) ?: return null
+        val restored = verify(payload, signature, deviceToken, context) ?: return null
+        val activePayload = prefs.getString(ACTIVE, null)
+        val activeSignature = prefs.getString(ACTIVE_SIGNATURE, null)
+        prefs.edit()
+            .putString(ACTIVE, payload).putString(ACTIVE_SIGNATURE, signature)
+            .putInt(ACTIVE_VERSION, restored.version)
+            .putString(LAST_GOOD, activePayload).putString(LAST_GOOD_SIGNATURE, activeSignature)
+            .commit()
+        return restored
+    }
+
+    private fun verify(
+        payload: String,
+        signature: String,
+        token: String,
+        context: Context
+    ): RemoteExperiencePackage? {
+        val bytes = RemoteConfigClient.verifyHmacPayload(payload, signature, token) ?: return null
+        val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: return null
+        return RemoteExperiencePolicy.parseAndValidate(json, hostVersionCode(context))
+    }
+
+    private fun hostVersionCode(context: Context): Int = runCatching {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+    }.getOrDefault(0)
+}
