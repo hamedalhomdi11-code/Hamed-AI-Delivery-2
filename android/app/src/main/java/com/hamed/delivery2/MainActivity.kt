@@ -819,6 +819,46 @@ private fun HamedDriverApp() {
         GpsBlackBox.recordNavigationEvent(context, "bridge_command", JSONObject()
             .put("action", action.take(64)).put("command_id_present", commandId.isNotBlank()))
         when(action) {
+            "set_language" -> {
+                val language=payload.optString("language")
+                if(language !in setOf("ar","en")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","language"))
+                } else {
+                    arabic=language=="ar"
+                    prefs.edit().putBoolean("arabic",arabic).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("language",language))
+                }
+            }
+            "set_theme" -> {
+                val mode=payload.optString("mode")
+                if(mode !in setOf("dark","light","auto")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","mode"))
+                } else {
+                    themeMode=mode
+                    prefs.edit().putString("theme_mode",mode).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("theme_mode",mode))
+                }
+            }
+            "set_voice" -> {
+                if(!payload.has("enabled") || payload.isNull("enabled")) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","invalid_argument").put("field","enabled"))
+                } else {
+                    voiceEnabled=payload.optBoolean("enabled")
+                    prefs.edit().putBoolean("voice_enabled",voiceEnabled).apply()
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("voice_enabled",voiceEnabled))
+                }
+            }
+            "set_follow_mode" -> {
+                val enabled=payload.optBoolean("enabled",false)
+                val fix=DriverLocation.current
+                if(enabled && fix==null) {
+                    HamedBridgeClient.acknowledgeResult(commandId,false,JSONObject().put("status","location_unavailable"))
+                } else {
+                    followMe=enabled
+                    if(enabled && fix!=null) map?.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude,fix.longitude),16.0))
+                    HamedBridgeClient.acknowledgeResult(commandId,true,JSONObject().put("status","updated").put("follow_mode",enabled))
+                }
+            }
             "get_device_location" -> {
                 val fineGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
                 val coarseGranted=ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED
