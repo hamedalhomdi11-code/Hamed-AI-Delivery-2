@@ -107,7 +107,7 @@ The Build 57 candidate contains Navigation Core V3 and frame-clock camera smooth
 ### Phase 3 — Detection, replay and reports
 - Add anomaly detectors and pre/post-event incident bundles.
 - Build map timeline/replay, health dashboard and safe diagnostic tests.
-- Generate evidence-backed probable-cause reports and reversible repair proposals. Build 58 includes a conservative allowlisted GPS advisor; broader route/network root-cause reports remain open.
+- Generate evidence-backed probable-cause reports and reversible repair proposals. Build 58 includes conservative allowlisted GPS and route-failure advice plus a non-destructive local self-check; broader route/network root-cause reports remain open.
 
 ### Phase 4 — Remote-managed runtime
 - Specify package manifest, module schema, capability API, signing, compatibility, staging, atomic activation, rollback and offline behavior.
