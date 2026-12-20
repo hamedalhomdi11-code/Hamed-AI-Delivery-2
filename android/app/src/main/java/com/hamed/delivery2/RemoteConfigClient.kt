@@ -43,6 +43,7 @@ object RemoteConfigClient {
                     .putString(PAYLOAD_KEY, payload)
                     .putString(SIGNATURE_KEY, signature)
                     .apply()
+                applyFeaturePolicy(context, config)
                 config
             }
         }.getOrNull()
@@ -54,7 +55,9 @@ object RemoteConfigClient {
         val payload = prefs.getString(PAYLOAD_KEY, null) ?: return null
         val signature = prefs.getString(SIGNATURE_KEY, null) ?: return null
         val config = verifyPayload(payload, signature, deviceToken) ?: return null
-        return config.takeIf { isCompatible(context, it) }
+        if (!isCompatible(context, config)) return null
+        applyFeaturePolicy(context, config)
+        return config
     }
 
     private fun verifyPayload(payload: String, signature: String, token: String): JSONObject? {
@@ -67,6 +70,14 @@ object RemoteConfigClient {
         val config = JSONObject(bytes.toString(Charsets.UTF_8))
         if (config.optInt("schema_version", -1) != 1) return null
         return config
+    }
+
+    private fun applyFeaturePolicy(context: Context, config: JSONObject) {
+        val features = config.optJSONObject("features") ?: JSONObject()
+        context.applicationContext.getSharedPreferences("gps_blackbox", Context.MODE_PRIVATE).edit()
+            .putBoolean("remote_enabled", features.optBoolean("gps_black_box", true)).apply()
+        context.applicationContext.getSharedPreferences("cluster_learning", Context.MODE_PRIVATE).edit()
+            .putBoolean("remote_enabled", features.optBoolean("local_cluster_learning", true)).apply()
     }
 
     private fun isCompatible(context: Context, config: JSONObject): Boolean {
