@@ -1589,7 +1589,6 @@ private fun HamedDriverApp() {
                     experience=(stagedRemoteExperience ?: remoteExperience)!!,
                     isStaged=stagedRemoteExperience!=null,
                     canRollback=false,
-                    onActivate={},
                     onRollback={},
                     onHealthy={},
                     onActivate={
