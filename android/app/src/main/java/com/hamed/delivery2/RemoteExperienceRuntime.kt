@@ -54,81 +54,84 @@ object RemoteExperiencePolicy {
     fun parseAndValidate(json: JSONObject, hostVersionCode: Int): RemoteExperiencePackage? = runCatching {
         require(json.optInt("schema_version", -1) == SCHEMA_VERSION)
         val version = json.optInt("package_version", -1)
-        require(version > 0)
         val minimumHost = json.optInt("minimum_app_version_code", Int.MAX_VALUE)
         require(hostVersionCode >= minimumHost)
-        val title = json.optString("title").take(MAX_TEXT)
-        require(title.isNotBlank())
-        val entry = json.optString("entry_screen")
-        require(entry.isNotBlank())
         val rawScreens = json.optJSONArray("screens") ?: JSONArray()
-        require(rawScreens.length() in 1..MAX_SCREENS)
-
-        var nodeCount = 0
-        val ids = mutableSetOf<String>()
-        fun parseNode(raw: JSONObject, depth: Int): RemoteUiNode {
-            require(depth <= MAX_DEPTH)
-            nodeCount++
-            require(nodeCount <= MAX_NODES)
-            val id = raw.optString("id").take(64)
-            val type = raw.optString("type")
-            require(id.isNotBlank() && ids.add(id))
-            require(type in nodeTypes)
-            val text = raw.optString("text").take(MAX_TEXT)
-            val action = raw.optString("action")
-            val target = raw.optString("target").take(64)
-            val variant = raw.optString("variant", "body")
-            require(variant in variants)
-            if (type == "button") {
-                require(action in actions)
-                if (action == "navigate") require(target.isNotBlank())
-            } else {
-                require(action.isBlank())
-                require(target.isBlank())
-            }
-            val rawChildren = raw.optJSONArray("children") ?: JSONArray()
-            require(rawChildren.length() <= MAX_NODES)
-            val children = (0 until rawChildren.length()).map { index ->
-                parseNode(rawChildren.getJSONObject(index), depth + 1)
-            }
-            if (type == "text" || type == "button") require(text.isNotBlank())
-            if (type == "spacer") require(children.isEmpty())
-            return RemoteUiNode(id, type, text, action, target, variant, children)
-        }
-
         val screens = (0 until rawScreens.length()).map { index ->
             val raw = rawScreens.getJSONObject(index)
-            val id = raw.optString("id").take(64)
-            require(id.isNotBlank() && screensIdUnique(id, rawScreens, index))
-            val screenTitle = raw.optString("title").take(MAX_TEXT)
-            require(screenTitle.isNotBlank())
             val rawComponents = raw.optJSONArray("components") ?: JSONArray()
-            require(rawComponents.length() <= MAX_NODES)
-            RemoteScreen(id, screenTitle, (0 until rawComponents.length()).map { child ->
-                parseNode(rawComponents.getJSONObject(child), 1)
-            })
+            RemoteScreen(
+                id = raw.optString("id"),
+                title = raw.optString("title"),
+                components = (0 until rawComponents.length()).map { parseNode(rawComponents.getJSONObject(it)) }
+            )
         }
-        val screenIds = screens.map { it.id }.toSet()
-        require(entry in screenIds)
-        fun checkTargets(nodes: List<RemoteUiNode>) {
-            nodes.forEach { node ->
-                if (node.action == "navigate") require(node.target in screenIds)
-                checkTargets(node.children)
-            }
-        }
-        screens.forEach { checkTargets(it.components) }
-        RemoteExperiencePackage(
-            version = version,
-            minimumHostVersionCode = minimumHost,
-            entryScreen = entry,
-            replaceHome = json.optBoolean("replace_home", false),
-            title = title,
-            screens = screens
-        )
+        validateModel(
+            RemoteExperiencePackage(
+                version = version,
+                minimumHostVersionCode = minimumHost,
+                entryScreen = json.optString("entry_screen"),
+                replaceHome = json.optBoolean("replace_home", false),
+                title = json.optString("title"),
+                screens = screens
+            )
+        ) ?: error("Remote experience package failed validation")
     }.getOrNull()
 
-    private fun screensIdUnique(id: String, screens: JSONArray, current: Int): Boolean {
-        for (i in 0 until current) if (screens.optJSONObject(i)?.optString("id") == id) return false
-        return true
+    private fun parseNode(raw: JSONObject): RemoteUiNode {
+        val children = raw.optJSONArray("children") ?: JSONArray()
+        return RemoteUiNode(
+            id = raw.optString("id"),
+            type = raw.optString("type"),
+            text = raw.optString("text"),
+            action = raw.optString("action"),
+            target = raw.optString("target"),
+            variant = raw.optString("variant", "body"),
+            children = (0 until children.length()).map { parseNode(children.getJSONObject(it)) }
+        )
     }
+
+    /** Pure model validation is shared by the JSON loader and JVM unit tests. */
+    fun validateModel(pkg: RemoteExperiencePackage): RemoteExperiencePackage? = runCatching {
+        require(pkg.version > 0)
+        require(pkg.minimumHostVersionCode > 0)
+        require(pkg.title.isNotBlank() && pkg.title.length <= MAX_TEXT)
+        require(pkg.screens.size in 1..MAX_SCREENS)
+        val screenIds = pkg.screens.map { it.id }
+        require(screenIds.all { it.isNotBlank() && it.length <= 64 })
+        require(screenIds.toSet().size == screenIds.size)
+        require(pkg.entryScreen in screenIds)
+
+        val nodeIds = mutableSetOf<String>()
+        var count = 0
+        fun validateNodes(nodes: List<RemoteUiNode>, depth: Int) {
+            require(depth <= MAX_DEPTH)
+            nodes.forEach { node ->
+                count++
+                require(count <= MAX_NODES)
+                require(node.id.isNotBlank() && node.id.length <= 64 && nodeIds.add(node.id))
+                require(node.type in nodeTypes)
+                require(node.variant in variants)
+                require(node.text.length <= MAX_TEXT)
+                if (node.type == "button") {
+                    require(node.text.isNotBlank())
+                    require(node.action in actions)
+                    if (node.action == "navigate") require(node.target in screenIds)
+                    else require(node.target.isBlank())
+                    require(node.children.isEmpty())
+                } else {
+                    require(node.action.isBlank() && node.target.isBlank())
+                    if (node.type == "text") require(node.text.isNotBlank() && node.children.isEmpty())
+                    if (node.type == "spacer") require(node.children.isEmpty())
+                    validateNodes(node.children, depth + 1)
+                }
+            }
+        }
+        pkg.screens.forEach { screen ->
+            require(screen.title.isNotBlank() && screen.title.length <= MAX_TEXT)
+            validateNodes(screen.components, 1)
+        }
+        pkg
+    }.getOrNull()
+
 }
